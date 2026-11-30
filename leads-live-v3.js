@@ -926,9 +926,10 @@
   function elementsHist(l, id) {
     var items = [], vus = [];
     var mailsCron = (l.communications || []).filter(function (c) { return c && c.type === 'email' && c.gmailMessageId; });
+    var mailsTeam = (l.communications || []).filter(mailTraceParTeam);
     (l.communications || []).forEach(function (c) {
       if (!c || (c.type !== 'call' && c.type !== 'sms' && c.type !== 'email')) return;
-      if (c.type === 'email' && doublonMake(c, mailsCron)) return;
+      if (c.type === 'email' && (doublonMake(c, mailsCron) || doublonMailTeam(c, mailsTeam))) return;
       var t = c.date ? new Date(c.date).getTime() : 0;
       var sortant = !!c.ownerName || /^(out|sort)/.test(String(c.direction || '').toLowerCase());
       if (c.type === 'sms') {
@@ -1037,6 +1038,25 @@
       return !/^out/i.test(String(m.direction || '')) === inC && String(m.subject || '') === String(c.subject || '') &&
         Math.abs((Date.parse(m.date || '') || 0) - t) < 180000;
     });
+  }
+  /* E-mail envoyé par Team lui-même (Parcours RDV, séquences d'après-RDV,
+     relances, e-mail écrit depuis la fiche) : Team le note sur la fiche, puis
+     le scénario Make, qui surveille la boîte strategie@, renvoie le même
+     e-mail (30/11/2026). Même objet, envoyé, à moins de 5 minutes : on
+     n'affiche que la ligne de Team, qui dit qui a envoyé — rien n'est
+     supprimé en base. */
+  function objetMail(c) {
+    return String(c.subject || String(c.content || '').split('\n')[0] || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function mailDeMake(c) { return !!c && c.type === 'email' && c.source === 'gmail' && !c.gmailMessageId && !c.ownerName; }
+  function mailTraceParTeam(c) {
+    return !!c && c.type === 'email' && /^out/i.test(String(c.direction || '')) && !mailDeMake(c) && !c.gmailMessageId;
+  }
+  function doublonMailTeam(c, mailsTeam) {
+    if (!mailsTeam.length || !mailDeMake(c) || !/^out/i.test(String(c.direction || ''))) return false;
+    var t = Date.parse(c.date || '') || 0, o = objetMail(c);
+    if (!o || !t) return false;
+    return mailsTeam.some(function (m) { return objetMail(m) === o && Math.abs((Date.parse(m.date || '') || 0) - t) < 300000; });
   }
   /* Texte lisible d'un e-mail : sans l'objet répété, sans la citation de
      notre message, signature et mentions légales mises à part. */
