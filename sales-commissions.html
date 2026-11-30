@@ -26,7 +26,9 @@ if (!firebase.apps.length) {
 
 <!-- Glossaire commun et petit « i » d'explication (25/11/2026) — chargé avant le script de la page. -->
 <script src="stats-core.js"></script>
+<script src="funnel-core.js"></script>
 <script src="commission-preuve.js" defer></script>
+<script src="commissions-controle.js" defer></script>
 <script src="nav.js" defer></script>
 <style>
 /* ═══ RESET & BASE ══════════════════════════════════════════ */
@@ -454,6 +456,8 @@ body {
 
 .deal-client { font-weight: 600; }
 .deal-email { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.deal-give { background: transparent; color: var(--muted); border: 1px solid var(--border2); border-radius: 7px; font-size: 11px; padding: 2px 3px; max-width: 46px; cursor: pointer; }
+.deal-give option { color: #14182f; }
 .deal-offre {
   display: inline-flex; align-items: center;
   padding: 3px 8px; border-radius: 6px;
@@ -1396,7 +1400,85 @@ function renderDashboard() {
 /* ══════════════════════════════════════════════════════════
    RENDER LISTE
 ══════════════════════════════════════════════════════════ */
+/* ══════════════════════════════════════════════════════════
+   CONTRÔLE DES CLOSINGS ET DES SETTINGS (admins, 30/11/2026)
+   Vue commissions-controle.js : tous les closes du mois, à qui le closing
+   et le setting sont attribués, ce qui ne l'est pas, correction sur place.
+══════════════════════════════════════════════════════════ */
+function _beneficiaires() {
+  /* Membres en place à qui une ligne peut être donnée (jamais un ancien membre). */
+  return MEMBERS_COMM.filter(m => m && m.uid && !m.departed && !_isAncien(m));
+}
+function _controleHost() {
+  const noms = {};
+  MEMBERS_COMM.forEach(m => { if (m && m.uid) noms[m.uid] = m.name || m.uid; });
+  return {
+    conteneur: 'comm-controle',
+    db: () => _fsDb,
+    noms: noms,
+    choix: _beneficiaires().map(m => m.uid),
+    comm: (offre, type, subtype, slug) => autoCalcComm(offre, type, subtype, slug),
+    bonus: (offre, type, subtype, slug) => autoCalcBonus(offre, type, subtype, slug),
+    moi: () => { const me = _commMe(); return me ? { slug: me.slug, name: me.shortName || me.displayName || me.fullName || me.slug } : null; },
+    apresEcriture: () => { _fsDealsCache = {}; renderAll(); }
+  };
+}
+function _renderControle() {
+  const box = document.getElementById('comm-controle');
+  if (!box) return;
+  if (!_isAdminView() || !_fsDb || !window.CommissionsControle) { box.innerHTML = ''; return; }
+  const mk = _mToFs(cmk());
+  if (mk) CommissionsControle.afficher(_controleHost(), mk);
+}
+
+/* DONNER UNE LIGNE À UN AUTRE MEMBRE (admins) — depuis la fiche d'une
+   personne. Le montant est recalculé au barème du contrat du nouveau
+   bénéficiaire, la ligne repart « en attente », une trace part dans
+   audit_log, et le close d'une ligne automatique est mis d'accord
+   (bookings.closeData), l'ancienne valeur gardée. */
+function giveDeal(i, toUid) {
+  if (!_isAdminView() || !currentMember || !toUid || toUid === currentMember.uid) return;
+  const month = cmk();
+  const deals = getDeals(currentMember.uid, month);
+  const deal = deals[i];
+  const to = MEMBERS_COMM.find(m => m.uid === toUid);
+  if (!deal || !to) return;
+  const comm = autoCalcComm(deal.offre, deal.type, deal.subtype, toUid);
+  const bonus = autoCalcBonus(deal.offre, deal.type, deal.subtype, toUid);
+  const avant = _num(deal.comm) + _num(deal.bonus);
+  if (!confirm(`Donner la ligne « ${deal.client} » (${deal.type}) de ${currentMember.name} à ${to.name} ?\n\nMontant au barème de ${to.name} : ${fmtDec(comm + bonus)} (avant : ${fmtDec(avant)}).\nLa ligne repart « en attente » : à valider de nouveau.`)) { renderFiche(); return; }
+  const target = getDeals(toUid, month);
+  if (deal.dealKey && target.some(d => d && d.dealKey === deal.dealKey)) { alert(`${to.name} a déjà cette ligne sur ${month} — rien n'est déplacé.`); renderFiche(); return; }
+  const me = _commMe();
+  const trace = { de: currentMember.uid, a: toUid, at: new Date().toISOString(), par: me ? me.slug : null };
+  const moved = Object.assign({}, deal, { comm: comm, bonus: bonus, ok: false, reattribue: trace });
+  // La cible d'abord : en cas d'échec au milieu, la ligne est en double, jamais perdue.
+  target.push(moved);
+  saveDeals(toUid, month, target);
+  deals.splice(i, 1);
+  saveDeals(currentMember.uid, month, deals);
+  if (_fsDb) {
+    _fsDb.collection('audit_log').add({
+      type: 'commission_reattribution', quoi: String(deal.type || '').toLowerCase(), client: deal.client || '', dealKey: deal.dealKey || null,
+      bookingId: deal.bookingId || null, leadId: deal.leadId || null, de: currentMember.uid, a: toUid, mois: _mToFs(month),
+      avant: deal, apres: moved, par: me ? me.slug : null, at: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(e => console.warn('[Comm] trace non écrite :', e && e.message));
+    if (deal.auto && deal.bookingId && (deal.type === 'Closing' || deal.type === 'Setting')) {
+      const champ = deal.type === 'Closing' ? 'closerSlug' : 'setterSlug';
+      const up = {};
+      up['closeData.' + champ] = toUid;
+      up['closeData.attributionAvant.' + champ] = currentMember.uid;
+      up['closeData.attributionCorrigee'] = { par: me ? me.slug : null, at: trace.at };
+      _fsDb.collection('bookings').doc(deal.bookingId).update(up)
+        .catch(e => alert('La ligne est déplacée, mais le close n\u2019a pas pu être mis d\u2019accord : ' + (e && e.message)));
+    }
+  }
+  if (window.CommissionsControle) CommissionsControle.invalider();
+  renderFiche();
+}
+
 function renderListe() {
+  _renderControle();
   renderDashboard();
   const grid = document.getElementById('members-grid');
   grid.innerHTML = _visibleMembers().map(m => {
@@ -1588,6 +1670,10 @@ function renderDealsTable(deals) {
   window._preuveDeals = deals;
   if (!tbody._preuveBranche) {
     tbody._preuveBranche = true;
+    tbody.addEventListener('change', function (ev) {
+      const g = ev.target && ev.target.closest ? ev.target.closest('[data-give]') : null;
+      if (g && g.value) giveDeal(Number(g.getAttribute('data-give')), g.value);
+    });
     tbody.addEventListener('click', function (ev) {
       const b = ev.target && ev.target.closest ? ev.target.closest('[data-preuve]') : null;
       if (!b) return;
@@ -1637,6 +1723,7 @@ function renderDealsTable(deals) {
         <td style="white-space:nowrap">
           <button class="deal-move" onclick="moveDeal(${i},-1)" title="Déplacer sur le mois précédent">◀</button>
           <button class="deal-move" onclick="moveDeal(${i},1)" title="Déplacer sur le mois suivant">▶</button>
+${_isAdminView() ? `<select class="deal-give" data-give="${i}" title="Donner cette ligne à un autre membre (montant recalculé à son barème)"><option value="">⇄</option>${_beneficiaires().filter(m => !currentMember || m.uid !== currentMember.uid).map(m => `<option value="${_esc(m.uid)}">→ ${_esc(m.name)}</option>`).join('')}</select>` : ''}
           <button class="deal-del" onclick="deleteDeal(${i})" title="Supprimer">✕</button>
         </td>
       </tr>`).join('');
@@ -2205,6 +2292,9 @@ document.addEventListener('DOMContentLoaded', function() {
         </div>
       </div>
     </div>
+
+    <!-- ── CONTRÔLE (admins) : commissions-controle.js ───────── -->
+    <div id="comm-controle"></div>
 
     <!-- ── SALARIÉS ─────────────────────────────────────────── -->
     <div class="dash-section-label">Fiches commerciaux</div>
