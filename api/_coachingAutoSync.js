@@ -814,7 +814,10 @@ async function executer(opts) {
   }
 
   // 4. Aval : email, Academy, copilote, workbooks
-  if (!dry) {
+  // (sansAval : fiches seulement — l'aval reste marqué « à faire » et part au passage suivant)
+  if (o.sansAval === true) {
+    rapport.avalReporte = true;
+  } else if (!dry) {
     const snapA = await db.collection(TRACE).where('avalAFaire', '==', true).limit(50).get();
     let n = 0;
     for (let q = 0; q < snapA.docs.length; q++) {
