@@ -94,8 +94,23 @@ const MAX_TENTATIVES_AVAL = 3;
 function parisIso(d) {
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d || new Date());
 }
+// Heure de Paris (0-23). Lue dans les PARTIES du format : en français le
+// texte formaté vaut « 06 h », et Number('06 h') donne NaN — c'est ce qui a
+// tenu le cron « hors créneau » du 16 au 30/11/2026 (aucun passage seul).
 function parisHeure(d) {
-  return Number(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }).format(d || new Date()));
+  const parts = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).formatToParts(d || new Date());
+  for (let i = 0; i < parts.length; i++) { if (parts[i].type === 'hour') return Number(parts[i].value); }
+  return NaN;
+}
+// Filet de sécurité du cron : aucun passage réel depuis plus de 14 h → le
+// prochain appel du cron travaille, quelle que soit l'heure lue.
+const RETARD_MAX_MS = 14 * 3600000;
+function enRetard(cfg, nowMs) {
+  const at = cfg && cfg.dernierPassage && cfg.dernierPassage.at;
+  let ms = 0;
+  if (at && typeof at.toMillis === 'function') ms = at.toMillis();
+  else if (at) ms = new Date(at).getTime() || 0;
+  return !ms || ((nowMs || Date.now()) - ms) > RETARD_MAX_MS;
 }
 function isoAddDays(iso, n) {
   const d = new Date(iso + 'T00:00:00Z');
@@ -333,6 +348,21 @@ function seancesDe(c) {
 }
 function est72(s) { return s.numero === 0 || s.type === 'rdv72h'; }
 
+// Identifiant Drive d'un lien : le même fichier s'écrit de plusieurs façons
+// (« /edit », « /edit?usp=sharing », « /view?usp=drivesdk »…). Comparer les
+// liens caractère par caractère a compté des séances en double (16/11/2026).
+function idDrive(url) {
+  const u = String(url || '');
+  const m = /\/d\/([A-Za-z0-9_-]{20,})/.exec(u) || /[?&]id=([A-Za-z0-9_-]{20,})/.exec(u);
+  return m ? m[1] : '';
+}
+function memeFichier(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ia = idDrive(a);
+  return !!ia && ia === idDrive(b);
+}
+
 function recalculerStats(c) {
   let fait = 0;
   const dates = [];
@@ -374,8 +404,13 @@ function appliquer(c, item, nowIso) {
   const toutes = seancesDe(c);
 
   // Déjà lié (même doc, ou même vidéo pour une vidéo seule)
+  // (même fichier = même identifiant Drive, quelle que soit la forme du lien ;
+  // une séance qui a déjà des notes ET la même vidéo est la même séance)
   const deja = toutes.find(function (x) {
-    return item.docUrl ? x.s.driveUrl === item.docUrl : (x.s.visioUrl && x.s.visioUrl === item.videoUrl);
+    if (item.docUrl) {
+      return memeFichier(x.s.driveUrl, item.docUrl) || (!!x.s.driveUrl && memeFichier(x.s.visioUrl, item.videoUrl));
+    }
+    return memeFichier(x.s.visioUrl, item.videoUrl);
   });
   if (deja) {
     if (item.videoUrl && !deja.s.visioUrl) {
@@ -386,9 +421,24 @@ function appliquer(c, item, nowIso) {
     return { action: 'deja_lie', yi: deja.yi, numero: deja.s.numero, date: deja.s.date };
   }
 
+  // Une séance de ce jour-là porte déjà ses notes (lien saisi à la main, que
+  // l'on ne sait pas comparer) : c'est la même séance. Ne JAMAIS en ouvrir une
+  // autre — elle serait décomptée deux fois du quota du client.
+  if (item.date) {
+    const veut72 = item.type === 'rdv72h';
+    const memeJour = toutes.filter(function (x) {
+      return x.s.date === item.date && x.s.statut !== 'consommee' && (veut72 ? est72(x.s) : !est72(x.s));
+    });
+    const prise = function (x) { return item.docUrl ? !!x.s.driveUrl : !!x.s.visioUrl; };
+    if (memeJour.length && memeJour.every(prise)) {
+      const m0 = memeJour[0];
+      return { action: 'deja_lie', memeJour: true, yi: m0.yi, numero: m0.s.numero, date: m0.s.date };
+    }
+  }
+
   const cible = choisirSeance(c, item);
   if (!cible) {
-    const dejaNonLie = c.driveDocs.some(function (d) { return item.docUrl ? d.docUrl === item.docUrl : d.videoUrl === item.videoUrl; });
+    const dejaNonLie = c.driveDocs.some(function (d) { return item.docUrl ? memeFichier(d.docUrl, item.docUrl) : memeFichier(d.videoUrl, item.videoUrl); });
     if (dejaNonLie) return { action: 'deja_non_lie' };
     c.driveDocs.push({
       date: item.date || null, docUrl: item.docUrl || '', docTitle: item.titre || '', type: item.type,
@@ -414,7 +464,7 @@ function appliquer(c, item, nowIso) {
   s.autoSync = { at: nowIso, par: 'auto', passeEnFait: passeEnFait, bookingId: item.bookingId || null, fileId: item.fileId };
 
   // Retirer des « non liés » s'il y était
-  c.driveDocs = c.driveDocs.filter(function (d) { return item.docUrl ? d.docUrl !== item.docUrl : d.videoUrl !== item.videoUrl; });
+  c.driveDocs = c.driveDocs.filter(function (d) { return item.docUrl ? !memeFichier(d.docUrl, item.docUrl) : !memeFichier(d.videoUrl, item.videoUrl); });
   recalculerStats(c);
   return { action: 'lie', yi: cible.yi, numero: s.numero, date: s.date, passeEnFait: passeEnFait };
 }
@@ -791,6 +841,8 @@ module.exports = {
   executer: executer,
   chargerConfig: chargerConfig,
   parisHeure: parisHeure,
+  enRetard: enRetard,
+  idDrive: idDrive,
   CFG_PATH: CFG_PATH,
   DEFAUTS: DEFAUTS,
   // exposés pour les tests

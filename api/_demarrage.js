@@ -243,9 +243,17 @@ function lignesClient(lead, c) {
 
 /* Le passage du cron (toutes les heures). Rejouable : les rappels sont datés
    sur le lead, un pont Academy en panne est retenté au passage suivant. */
+// Heure de Paris (0-23), lue dans les parties du format : le texte français
+// vaut « 06 h » et Number('06 h') donne NaN (« heure >= 6 » était toujours faux).
+function heureParis() {
+  const parts = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  for (let i = 0; i < parts.length; i++) { if (parts[i].type === 'hour') return Number(parts[i].value); }
+  return NaN;
+}
+
 async function passage(o) {
   const today = Core.aujourdhui();
-  const heure = o && o.heure != null ? o.heure : Number(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }).format(new Date()));
+  const heure = o && o.heure != null ? o.heure : heureParis();
   const snap = await db.collection('leads').where('demarrageDiffere.statut', '==', 'attente').get();
   const bilan = { attente: snap.size, rappels: 0, demarres: 0, bloques: 0 };
 

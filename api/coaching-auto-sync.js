@@ -70,14 +70,21 @@ module.exports = async function (req, res) {
 
   // Vercel Cron appelle à deux heures UTC par créneau : on ne garde que
   // celle qui tombe à 6 h ou 19 h à Paris.
-  if (qui === 'cron') {
-    const h = Sync.parisHeure();
-    if (HEURES_PARIS.indexOf(h) < 0) { res.status(200).json({ ok: true, skipped: 'hors_creneau', heureParis: h }); return; }
-  }
-
   let cfg;
   try { cfg = await Sync.chargerConfig(); }
   catch (e) { res.status(500).json({ ok: false, error: 'config', message: e.message }); return; }
+
+  // Hors créneau : on ne travaille pas — SAUF si aucun passage réel n'a eu
+  // lieu depuis plus de 14 h (filet : du 16 au 30/11/2026 l'heure lue valait
+  // NaN, tous les appels du cron se disaient « hors créneau » et rien n'a
+  // tourné pendant deux semaines sans que personne le voie).
+  if (qui === 'cron') {
+    const h = Sync.parisHeure();
+    if (HEURES_PARIS.indexOf(h) < 0 && !(cfg.enabled && Sync.enRetard(cfg))) {
+      res.status(200).json({ ok: true, skipped: 'hors_creneau', heureParis: h });
+      return;
+    }
+  }
 
   if (!dry && !apply && !cfg.enabled) {
     res.status(200).json({ ok: true, skipped: 'desactive', info: 'Mettre _config/coaching_auto_sync.enabled à true (?activer=1), ou appeler avec ?dry=1 / ?apply=1.' });
@@ -92,6 +99,7 @@ module.exports = async function (req, res) {
           dernierPassage: {
             at: admin.firestore.FieldValue.serverTimestamp(),
             par: qui,
+            heureParis: Sync.parisHeure(),
             lies: rapport.lies.length,
             videosAjoutees: rapport.videosAjoutees.length,
             aVerifier: rapport.aVerifier.length,

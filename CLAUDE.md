@@ -526,6 +526,14 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `deja_dans_la_fiche`), badge dans « RDV coaching du mois ». `_config/coaching_auto_sync.partageVideo:
   'lien'` rend une vidéo non partagée lisible par lien (choisi par Adrien le 16/11/2026 ; `?partageVideo=`).
   Pas d'email client pour une séance de plus de `mailMaxJours` (14) jours : le rattrapage remplit la fiche seule.
+  **Panne du 16 au 30/11/2026** : le cron ne tournait jamais seul — `Number()` sur l'heure formatée en français (« 06 h »)
+  donne NaN, chaque appel se disait « hors créneau » (22 séances non remontées). L'heure se lit par `formatToParts`
+  (`parisHeure` ; même défaut corrigé dans `api/_demarrage.js`, où « heure >= 6 » était toujours faux). Filet : un appel du
+  cron hors créneau travaille quand même si `dernierPassage.at` a plus de 14 h (`enRetard`). **Séances en double** : un même
+  fichier se reconnaît à son IDENTIFIANT Drive (`idDrive` / `memeFichier`), jamais au lien exact ; si une séance du même
+  jour porte déjà ses notes, on n'en ouvre JAMAIS une autre (`deja_lie` + `memeJour`). Le rattrapage du 16/11 avait compté
+  35 séances en double chez 21 clients : `scripts/coaching-doublons-synchro.js` (à blanc par défaut, `--apply`, trace
+  `coaching_doublons_log`) les remet en « planifiée ». Non traité : les séances en double déjà poussées dans l'Academy.
 - **Scoring sociétés (30/10/2026)** : `admin-scoring.html` (admin : solvabilité, tout le
   catalogue Societe.com en boutons, documents officiels), `alteore-scoring.js` (bouton sur
   la fiche en phase de closing, pop-ups), `api/scoring.js`, client `api/_societeCom.js`
