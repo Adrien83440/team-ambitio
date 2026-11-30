@@ -835,6 +835,18 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
     `process-onboarding-*`, et les anciens déploiements Vercel (ils contiennent encore les anciens fichiers ; la protection Vercel
     du projet ne couvre que les previews).
 
+- **Commission de setting : setter PROUVÉ seulement (30/11/2026, décision d'Adrien)** : au close (`resolveClosingActors` d'`alteore-flow.js`,
+  préremplissage de `rdv-outcome.js`), le setter = setter désigné sur la fiche (`leads.setterSlug`), sinon poseur du RDV
+  (`bookings.bookedBySlug`), sinon PERSONNE. Ne JAMAIS réintroduire le repli sur le gestionnaire de la fiche (`assignedTo`) ni sur « le seul
+  setter actif » : un prospect venu seul (setting écrit Instagram mené par l'agent IA, tunnel) donnait au closer une ligne « Setting
+  Self-Booking ». Le closer peut encore choisir un setter à la main dans la modale du RDV. **Preuve d'une ligne** : dans
+  `sales-commissions.html`, clic sur le nom du client → `commission-preuve.js` (lecture seule ; fiche, RDV, `POST /api/lead-history`) :
+  verdict `evaluer` (fonction pure : prouvé / à vérifier / aucune trace), qui a réservé et par quel lien, setter désigné (et par qui),
+  échanges de la personne avant / après la réservation. Les SMS n'ont pas d'auteur : jamais une preuve. Rattrapage des lignes déjà créées :
+  `scripts/commissions-setting-sans-preuve.js` (à blanc par défaut, `--apply`, trace `commissions_retraits_log`, Admin SDK seul ; ne retire
+  que les Self-Booking automatiques sans preuve). Barre du programme bonus : calée sur l'échelle des paliers (centre de chaque colonne),
+  plus de remise à zéro à chaque palier.
+
 - **Chiffres cliquables Set NB / Close SB / Funnel (21/11/2026, demande Vincent)** : `stats-drill.js`
   (partagé, lecture seule, aucune requête : la page fournit les lignes déjà chargées ; styles injectés par
   variables de thème, rien à régénérer). `sales-setting.html` et `sales-closing.html` gardent les lignes

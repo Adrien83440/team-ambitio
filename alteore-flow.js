@@ -717,8 +717,9 @@
   }
 
   /* ═══ 2bis. ATTRIBUTION D'UN LEAD — trace nominative ═══════════════════
-     Le champ `assignedTo` d'un lead décide de la commission Setting NB au
-     close (resolveClosingActors) et du destinataire des notifications. Le
+     Le champ `assignedTo` d'un lead décide du destinataire des notifications
+     (il ne décide PLUS de la commission Setting depuis le 30/11/2026 : seuls
+     le setter désigné sur la fiche et le poseur du RDV comptent). Le
      changer sans trace rendait impossible de dire qui avait pris quel lead,
      et à qui. On journalise donc :
        - lead_actions/{slug}/items : événement immuable `assign`, silentTouch
@@ -1400,8 +1401,9 @@
   /* ═══ 4bis. CLOSE DEPUIS LA FICHE / LEADS LIVE (cartes du Close) ════════
      Résolution automatique closer/setter pour les commissions — plus aucun
      sélecteur à remplir : closer = membre sales connecté (sinon le seul
-     closer actif) · setter = poseur du RDV, sinon gestionnaire de la fiche,
-     sinon le seul setter actif. Jamais un membre hors équipe sales.
+     closer actif) · setter = setter désigné sur la fiche, sinon poseur du
+     RDV, sinon PERSONNE (30/11/2026 : plus de repli sur le gestionnaire de la
+     fiche ni sur le seul setter actif). Jamais un membre hors équipe sales.
      ⚠ RÈGLE DE COMMISSION (écriture), volontairement inchangée par l'audit du
      25/11/2026. Pour les STATISTIQUES, le setter et le closer d'un RDV sont
      StatsCore.setterDuRdv(rdv, fiche) / StatsCore.closerDuRdv(rdv, …) — sans
@@ -1437,11 +1439,12 @@
        Steven crée la fiche, l'attribue à Élodie et le prospect réserve seul →
        la commission Setting est à Steven, pas à Élodie (contrat art. 7.3). */
     if (!setter && lead && lead.setterSlug && isSalesMember(lead.setterSlug)) setter = lead.setterSlug;
-    if (!setter && lead && lead.assignedTo && isSalesMember(lead.assignedTo)) setter = lead.assignedTo;
-    if (!setter) {
-      var setters = team.filter(function (x) { return isSetterRole(x.role); });
-      if (setters.length === 1) setter = setters[0].slug;
-    }
+    /* SETTER PROUVÉ SEULEMENT (30/11/2026, décision Adrien) : plus de repli
+       sur le gestionnaire de la fiche (assignedTo) ni sur « le seul setter
+       actif ». Un prospect qui réserve seul (Instagram, tunnel) et dont la
+       fiche est attribuée au closer donnait à ce closer une commission
+       « Setting Self Booking » sans aucun setting de sa part. Sans setter
+       désigné sur la fiche ni poseur du RDV : AUCUNE commission Setting. */
     return { closerSlug: closer, setterSlug: setter };
   }
 

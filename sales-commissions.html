@@ -26,6 +26,7 @@ if (!firebase.apps.length) {
 
 <!-- Glossaire commun et petit « i » d'explication (25/11/2026) — chargé avant le script de la page. -->
 <script src="stats-core.js"></script>
+<script src="commission-preuve.js" defer></script>
 <script src="nav.js" defer></script>
 <style>
 /* ═══ RESET & BASE ══════════════════════════════════════════ */
@@ -1556,11 +1557,23 @@ function renderBonusSection(totalPts, monthPts, next, prev) {
     </div>`;
   }).join('');
 
-  const progressFrom = prev ? prev.pts : 0;
-  const progressTo   = next ? next.pts : BONUS_MILESTONES[BONUS_MILESTONES.length-1].pts;
-  const pct = next
-    ? Math.min(100, ((totalPts - progressFrom) / (progressTo - progressFrom)) * 100)
-    : 100;
+  /* Barre calée sur l'ÉCHELLE DES PALIERS (30/11/2026) : chaque palier est
+     dessiné au centre de sa colonne (1/6, 3/6, 5/6 de la largeur pour trois
+     paliers) — la barre s'arrête donc pile sous le palier atteint. Avant, elle
+     repartait de zéro à chaque palier : à 10 points (palier 1 atteint), elle
+     était vide. Entre deux paliers, avance proportionnelle aux points. */
+  const nMs = BONUS_MILESTONES.length;
+  const posOf = i => ((2 * i + 1) / (2 * nMs)) * 100;   // centre de la colonne i
+  let pct = 0;
+  if (!next) pct = 100;
+  else {
+    const iNext = BONUS_MILESTONES.indexOf(next);
+    const fromPts = iNext > 0 ? BONUS_MILESTONES[iNext - 1].pts : 0;
+    const fromPos = iNext > 0 ? posOf(iNext - 1) : 0;
+    const ratio = Math.max(0, Math.min(1, (totalPts - fromPts) / (next.pts - fromPts)));
+    pct = fromPos + ratio * (posOf(iNext) - fromPos);
+    if (totalPts > 0) pct = Math.max(pct, 1.5);          // un trait visible dès le premier point
+  }
 
   document.getElementById('bonus-milestones').innerHTML = html;
   document.getElementById('bonus-bar').style.width = pct + '%';
@@ -1570,6 +1583,19 @@ function renderBonusSection(totalPts, monthPts, next, prev) {
 
 function renderDealsTable(deals) {
   const tbody = document.getElementById('deals-tbody');
+  /* Preuve d'une ligne (30/11/2026) : clic sur le nom du client → fenêtre
+     commission-preuve.js (lecture seule). Un seul écouteur, par délégation. */
+  window._preuveDeals = deals;
+  if (!tbody._preuveBranche) {
+    tbody._preuveBranche = true;
+    tbody.addEventListener('click', function (ev) {
+      const b = ev.target && ev.target.closest ? ev.target.closest('[data-preuve]') : null;
+      if (!b) return;
+      const d = (window._preuveDeals || [])[Number(b.getAttribute('data-preuve'))];
+      if (!d || !window.CommissionPreuve || !currentMember) return;
+      CommissionPreuve.ouvrir({ deal: d, membre: { slug: currentMember.uid, name: currentMember.name } });
+    });
+  }
   if (!deals.length) {
     tbody.innerHTML = `<tr><td colspan="9"><div class="deals-empty">Aucune ligne de commission sur ce mois — ajoute la première ↑</div></td></tr>`;
   } else {
@@ -1577,7 +1603,7 @@ function renderDealsTable(deals) {
     tbody.innerHTML = deals.map((d, i) => `
       <tr>
         <td>
-          <div class="deal-client">${_esc(d.client)}${d.auto ? ' <span style="display:inline-block;margin-left:5px;font-size:8.5px;font-weight:800;letter-spacing:.5px;color:#2dd4bf;border:1px solid rgba(45,212,191,.4);background:rgba(45,212,191,.08);border-radius:999px;padding:1px 7px;vertical-align:middle" title="Créé automatiquement au Close (RDV)">⚡ AUTO</span>' : ''}</div>
+          <div class="deal-client"><button type="button" class="cp-link" data-preuve="${i}" title="Voir les traces : qui a pris le RDV, quels échanges, quel close">${_esc(d.client)}</button>${d.auto ? ' <span style="display:inline-block;margin-left:5px;font-size:8.5px;font-weight:800;letter-spacing:.5px;color:#2dd4bf;border:1px solid rgba(45,212,191,.4);background:rgba(45,212,191,.08);border-radius:999px;padding:1px 7px;vertical-align:middle" title="Créé automatiquement au Close (RDV)">⚡ AUTO</span>' : ''}</div>
           <div class="deal-email">${_esc(d.email)}</div>
         </td>
         <td><span class="deal-offre ${offreClass(d.offre)}">${_esc(offreDisplay(d.offre, d.subtype))}</span></td>
