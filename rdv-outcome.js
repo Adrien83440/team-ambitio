@@ -517,7 +517,9 @@
     if (b.closeData && b.closeData.setterSlug && AF.isSalesMember(b.closeData.setterSlug)) return b.closeData.setterSlug;
     if (b.bookedBySlug && AF.isSalesMember(b.bookedBySlug)) return b.bookedBySlug;
     if (state.lead && state.lead.setterSlug && AF.isSalesMember(state.lead.setterSlug)) return state.lead.setterSlug;
-    if (state.lead && state.lead.assignedTo && AF.isSalesMember(state.lead.assignedTo)) return state.lead.assignedTo;
+    /* 30/11/2026 (décision Adrien) : plus de préremplissage sur le gestionnaire
+       de la fiche — sans setter désigné ni poseur du RDV, « aucun ». Le closer
+       peut toujours choisir un setter à la main s'il y en a vraiment un. */
     return '';
   }
 
