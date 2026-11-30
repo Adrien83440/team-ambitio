@@ -847,6 +847,16 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   que les Self-Booking automatiques sans preuve). Barre du programme bonus : calée sur l'échelle des paliers (centre de chaque colonne),
   plus de remise à zéro à chaque palier.
 
+- **Contrôle des closings et des settings (30/11/2026, demande d'Adrien)** : en haut de `sales-commissions.html` (vue liste, admins seuls),
+  `commissions-controle.js` : UN close du mois par ligne (`FunnelCore.loadCloses`, jamais recodé), rapproché des lignes de commission par
+  `dealKey` (`{bookingId}_closing|_setting`, `lead_{id}_…` ; mois affiché et voisins). Règle de lecture `analyser` (fonction pure) : ligne en
+  place / sans preuve / manquante / « Non attribué » (close répondu Setting sans poseur ni setter désigné) / « Setting écrit (IA) » et
+  « Prospect venu seul » = pas de commission, c'est normal ; lignes du mois sans close listées à part. Corriger = changer le nom dans la liste :
+  la ligne est déplacée / créée / retirée (montant recalculé au barème du contrat du bénéficiaire, repart « en attente »), le close est mis
+  d'accord (`bookings.closeData.closerSlug|setterSlug`, `leads.closedData`, ancienne valeur dans `attributionAvant`, `attributionCorrigee`) et
+  une trace part dans `audit_log` (type `commission_reattribution`). Même geste depuis la fiche d'une personne : liste « ⇄ » d'une ligne
+  (`giveDeal`). Un bénéficiaire proposé est toujours un membre en place.
+
 - **Chiffres cliquables Set NB / Close SB / Funnel (21/11/2026, demande Vincent)** : `stats-drill.js`
   (partagé, lecture seule, aucune requête : la page fournit les lignes déjà chargées ; styles injectés par
   variables de thème, rien à régénérer). `sales-setting.html` et `sales-closing.html` gardent les lignes
