@@ -379,7 +379,15 @@
   /* Fil complet : tous les échanges et événements, du plus récent au plus ancien */
   function feed(l) {
     var d = derive(l), it = [];
+    /* E-mail envoyé par Team puis renvoyé par Make (boîte strategie@) : même
+       objet, envoyé, à moins de 5 minutes — une seule ligne, celle de Team
+       (30/11/2026). Rien n'est supprimé en base. */
+    var objetMail = function (c) { return String(c.subject || String(c.content || '').split('\n')[0] || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
+    var mailDeMake = function (c) { return c.type === 'email' && c.source === 'gmail' && !c.gmailMessageId && !c.ownerName; };
+    var mailsTeam = commsOf(l).filter(function (x) { return x.c.type === 'email' && /^out/i.test(String(x.c.direction || '')) && !mailDeMake(x.c) && !x.c.gmailMessageId; });
     commsOf(l).forEach(function (x) {
+      if (mailsTeam.length && mailDeMake(x.c) && /^out/i.test(String(x.c.direction || '')) && objetMail(x.c) &&
+        mailsTeam.some(function (m) { return objetMail(m.c) === objetMail(x.c) && Math.abs(m.ms - x.ms) < 300000; })) return;
       var c = x.c, inb = c.direction === 'inbound', o = { ms: x.ms, who: c.ownerName || (inb ? l.nom : ''), body: c.content || '', idx: x.i };
       if (c.type === 'call') {
         o.k = 'phone'; o.cls = 'pv2-c-go';

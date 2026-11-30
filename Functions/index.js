@@ -1358,6 +1358,25 @@ exports.onWebhookInbox = functions.firestore
             return null;
           }
         }
+        /* E-mail en double (30/11/2026) : Team trace lui-même les e-mails qu'il
+           envoie depuis strategie@ (Parcours RDV, séquences d'après-RDV,
+           relances, e-mail écrit depuis la fiche), puis le scénario Make, qui
+           surveille cette boîte, renvoie ici le même e-mail. Envoyé + même
+           objet à moins de 5 min d'un e-mail déjà tracé par Team → ignoré
+           (ni ligne d'historique, ni entrée de timeline en double). */
+        if (type === "email" && normDir === "outbound" && data.subject) {
+          const objetMail = (c) => String(c.subject || String(c.content || "").split("\n")[0] || "")
+            .replace(/\s+/g, " ").trim().toLowerCase();
+          const tMail = Date.parse(commDateIso) || Date.now();
+          const kMail = objetMail({ subject: data.subject });
+          const dupMail = kMail && (existing.communications || []).some((c) => c && c.type === "email" &&
+            /^out/i.test(String(c.direction || "")) && c.source !== "gmail" && objetMail(c) === kMail &&
+            Math.abs((Date.parse(c.date || "") || 0) - tMail) < 5 * 60000);
+          if (dupMail) {
+            await snap.ref.update({ status: "done", result: { skipped: "duplicate email", leadId: leadId } });
+            return null;
+          }
+        }
         const dir = normDir === "outbound" ? " sortant" : normDir === "inbound" ? " entrant" : "";
         const src = data.source ? " (" + data.source + ")" : "";
         let tlText = (icons[type] || "📌") + " " + (labels[type] || type) + dir + src;

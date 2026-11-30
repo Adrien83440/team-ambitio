@@ -655,6 +655,11 @@ var emailsAll=(l.communications||[]).filter(function(c){return c.type==='email';
 /* Doublon Make : même e-mail que la version propre de gmail-inbound-sync (même sens, même objet, même minute) — masqué à l'affichage, rien n'est supprimé. */
 var emailsCron=emailsAll.filter(function(c){return !!c.gmailMessageId;});
 emailsAll=emailsAll.filter(function(c){if(c.gmailMessageId||!emailsCron.length)return true;var t=Date.parse(c.date||'')||0,i=!/^out/i.test(String(c.direction||''));return !emailsCron.some(function(m){return !/^out/i.test(String(m.direction||''))===i&&String(m.subject||'')===String(c.subject||'')&&Math.abs((Date.parse(m.date||'')||0)-t)<180000;});});
+/* Doublon Make d'un e-mail envoy\u00e9 par Team lui-m\u00eame (Parcours RDV, s\u00e9quences, relances, 30/11/2026) : m\u00eame objet, envoy\u00e9, \u00e0 moins de 5 minutes — on garde la ligne de Team, rien n'est supprim\u00e9. */
+var mailObjet=function(c){return String(c.subject||String(c.content||'').split('\n')[0]||'').replace(/\s+/g,' ').trim().toLowerCase();};
+var mailDeMake=function(c){return c.source==='gmail'&&!c.gmailMessageId&&!c.ownerName;};
+var emailsTeam=emailsAll.filter(function(c){return /^out/i.test(String(c.direction||''))&&!mailDeMake(c)&&!c.gmailMessageId;});
+emailsAll=emailsAll.filter(function(c){if(!emailsTeam.length||!mailDeMake(c)||!/^out/i.test(String(c.direction||'')))return true;var t=Date.parse(c.date||'')||0,o=mailObjet(c);if(!o||!t)return true;return !emailsTeam.some(function(m){return mailObjet(m)===o&&Math.abs((Date.parse(m.date||'')||0)-t)<300000;});});
 if(!emailsAll.length){h+='<div class="email-empty"><div class="email-empty-icon">\u2709\ufe0f</div>Aucun email synchronis\u00e9<br/><span style="font-size:11px;color:var(--muted2)">Les emails appara\u00eetront ici automatiquement</span></div>';}
 else{
 for(var ei=emailsAll.length-1;ei>=0;ei--){
