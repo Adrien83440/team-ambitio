@@ -54,6 +54,7 @@ const EXPLICATIONS = {
   30007: "Message filtré par l'opérateur — c'est le cas le plus fréquent en France quand le numéro d'envoi n'est pas déclaré auprès des opérateurs.",
   30008: "Échec inconnu côté opérateur.",
   21211: "Numéro de destination invalide.",
+  21703: "Le nom d'expéditeur « adrienemily » n'est pas utilisable vers ce pays (numéro hors de France). Le SMS repart du numéro.",
   21408: "Le compte Twilio n'est pas autorisé à envoyer vers ce pays (permissions géographiques).",
   21610: "Ce numéro s'est désabonné (STOP).",
   21612: "Aucune route disponible entre le numéro d'envoi et ce destinataire.",
