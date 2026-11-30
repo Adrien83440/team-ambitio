@@ -476,13 +476,17 @@ async function clientAlpha() {
   return _twilioAlpha;
 }
 
-/* mode : 'adrienemily' (service d'envoi, nom affiché) | 'numero' (le 09). */
+/* mode : 'adrienemily' (service d'envoi, nom affiché) | 'numero' (le 09).
+   Hors de France (30/11/2026) : le nom « adrienemily » n'est déclaré que pour
+   la France. Vers un numéro étranger (cas réel : +34, Espagne), Twilio refuse
+   l'envoi (code 21703) et le SMS n'arrivait qu'au repli, 5 minutes plus tard.
+   Un numéro qui ne commence pas par +33 part donc directement du 09. */
 async function envoyerSms(tel, texte, mode) {
   const to = telE164(tel);
   if (!to) return { ok: false, canal: 'sms', erreur: 'telephone_absent' };
   if (RelancesCore.contientPrix(texte)) return { ok: false, canal: 'sms', erreur: 'texte_contient_un_prix' };
   try {
-    if (mode === 'adrienemily') {
+    if (mode === 'adrienemily' && to.indexOf('+33') === 0) {
       const a = await clientAlpha();
       if (a) {
         const m = await a.client.messages.create({ messagingServiceSid: a.service, to: to, body: texte, statusCallback: BASE_URL + '/api/twilio-sms-status' });
