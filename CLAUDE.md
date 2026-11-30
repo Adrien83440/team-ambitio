@@ -376,6 +376,10 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `api/invoice-*.js`, `api/subscription-generate-invoice.js`,
   helpers `api/_billing-*.js` — **admin uniquement**
 - **Paiements** : `payments.html`, `api/gocardless-*.js`
+- **Télécharger un contrat signé (30/11/2026)** : bouton « 📥 PDF » de `sales-signatures.html` (`downloadSignedPdf`) → vrai
+  fichier (Blob), jamais un lien `data:` (non téléchargé par tous les navigateurs). Ordre : PDF déjà sur la demande, sinon
+  `GET /api/signature-pdf?id=` (binaire, lecture seule, droits = `sigAudienceOk` des règles : contrat `audience: 'admin'`
+  servi aux admins seuls ; refus au-delà de 4 Mo), sinon lecture directe des morceaux `signed_pdf`. Toute fin s'annonce.
 - **Prélèvements rejetés → factures impayées (24/11/2026)** : `api/invoice-rejets.js`. Avant, seule la Cloud Function
   sur `paid_out` créait une facture : un rejet ne laissait aucune pièce pour le cabinet de recouvrement. Chaque prélèvement
   GoCardless `failed` / `customer_approval_denied` / `charged_back` (sans facture existante) crée un BROUILLON

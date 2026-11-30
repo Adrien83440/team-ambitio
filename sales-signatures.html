@@ -2109,25 +2109,91 @@ function deleteRequest(id,name){
     toast('🗑 Demande supprimée');
   }).catch(function(e){alert('Erreur: '+e.message);});
 }
+/* ═══ TÉLÉCHARGER LE PDF SIGNÉ ═══
+   Avant : le contrat était collé dans un lien « data: » de plusieurs millions
+   de caractères (pas téléchargé par tous les navigateurs, Safari et iPhone en
+   tête) et une lecture en échec ne disait rien : la page « moulinait ».
+   Maintenant : un vrai fichier (Blob), et TOUTE fin de parcours s'annonce.
+   Ordre : 1) le PDF déjà chargé avec la demande ; 2) le serveur
+   (api/signature-pdf.js, fichier binaire) ; 3) la lecture directe des morceaux
+   dans Firestore, en filet si le serveur ne répond pas. */
+var _dlPdfEnCours={};
+function _nomPdfSigne(r){
+  var s=String((r.templateName||'Contrat')+' - '+(r.clientName||''));
+  if(s.normalize)s=s.normalize('NFD').replace(/[̀-ͯ]/g,'');
+  s=s.replace(/[^a-zA-Z0-9 _-]/g,'').trim().replace(/\s+/g,'_').slice(0,80);
+  return (s||'contrat')+'_signe.pdf';
+}
+function _b64VersBlobPdf(b64){
+  var bin=atob(String(b64||'').replace(/^data:application\/pdf;base64,/,'').replace(/\s+/g,''));
+  var n=bin.length,u=new Uint8Array(n);
+  for(var i=0;i<n;i++)u[i]=bin.charCodeAt(i);
+  return new Blob([u],{type:'application/pdf'});
+}
+function _enregistrerPdf(blob,nom){
+  if(!blob||!blob.size)throw new Error('Le fichier reçu est vide.');
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement('a');
+  a.href=url;a.download=nom;a.rel='noopener';a.style.display='none';
+  document.body.appendChild(a);a.click();
+  /* Libéré plus tard : Safari lit encore l'adresse après le clic. */
+  setTimeout(function(){if(a.parentNode)a.parentNode.removeChild(a);URL.revokeObjectURL(url);},60000);
+}
+function _pdfSigneServeur(reqId){
+  var user=firebase.auth().currentUser;
+  if(!user)return Promise.reject(new Error('Session expirée, reconnecte-toi.'));
+  return user.getIdToken().then(function(tok){
+    var opt={headers:{'Authorization':'Bearer '+tok}};
+    var timer=null;
+    if(typeof AbortController!=='undefined'){
+      var ac=new AbortController();opt.signal=ac.signal;
+      timer=setTimeout(function(){ac.abort();},45000);
+    }
+    return fetch('/api/signature-pdf?id='+encodeURIComponent(reqId),opt).then(function(resp){
+      if(!resp.ok){
+        return resp.json().catch(function(){return {};}).then(function(j){
+          if(timer)clearTimeout(timer);
+          var e=new Error((j&&j.error)||('Erreur '+resp.status));e.status=resp.status;throw e;
+        });
+      }
+      return resp.blob().then(function(b){if(timer)clearTimeout(timer);return b;});
+    },function(e){if(timer)clearTimeout(timer);throw e;});
+  });
+}
+function _pdfSigneFirestore(reqId){
+  return db.collection('signature_requests').doc(reqId).collection('signed_pdf').orderBy('chunk').get().then(function(sn){
+    var parts=[];sn.forEach(function(d){parts.push((d.data()||{}).data||'');});
+    if(!parts.join('')){var e=new Error('PDF signé introuvable sur ce contrat.');e.introuvable=true;throw e;}
+    return _b64VersBlobPdf(parts.join(''));
+  });
+}
 function downloadSignedPdf(reqId){
   var r=REQ.find(function(x){return x.id===reqId;});
   if(!r)return;
+  if(_dlPdfEnCours[reqId])return;
+  var nom=_nomPdfSigne(r);
   if(r.signedPdfBase64){
-    var link=document.createElement('a');
-    link.href='data:application/pdf;base64,'+r.signedPdfBase64;
-    link.download=(r.templateName||'contrat')+'_signe.pdf';
-    link.click();
+    try{_enregistrerPdf(_b64VersBlobPdf(r.signedPdfBase64),nom);toast('📥 PDF téléchargé');}
+    catch(e){console.error('[pdf signé]',e);alert('Téléchargement impossible : '+(e&&e.message||e));}
     return;
   }
-  // Load from chunks
+  _dlPdfEnCours[reqId]=true;
   toast('⏳ Chargement du PDF…');
-  db.collection('signature_requests').doc(reqId).collection('signed_pdf').orderBy('chunk').get().then(function(sn){
-    var parts=[];sn.forEach(function(d){parts.push(d.data().data);});
-    if(!parts.length){alert('PDF signé introuvable.');return;}
-    var link=document.createElement('a');
-    link.href='data:application/pdf;base64,'+parts.join('');
-    link.download=(r.templateName||'contrat')+'_signe.pdf';
-    link.click();
+  var errServeur=null;
+  _pdfSigneServeur(reqId).catch(function(e){
+    errServeur=e;
+    console.warn('[pdf signé] serveur indisponible, lecture directe :',e&&e.message);
+    return _pdfSigneFirestore(reqId);
+  }).then(function(blob){
+    _enregistrerPdf(blob,nom);
+    delete _dlPdfEnCours[reqId];
+    toast('📥 PDF téléchargé');
+  }).catch(function(e){
+    delete _dlPdfEnCours[reqId];
+    console.error('[pdf signé]',e,errServeur);
+    var msg=(e&&e.message)||String(e);
+    if(errServeur&&errServeur.message&&errServeur.message!==msg)msg+='\n(serveur : '+errServeur.message+')';
+    alert('Téléchargement impossible : '+msg);
   });
 }
 
