@@ -359,8 +359,20 @@ async function deplacerEvenement(ctx, b) {
   const norm = function (id) { return id === 'primary' ? (ctx.emailCible || 'primary') : lower(id); };
   let ev;
   if (norm(depuis) !== norm(vers)) {
-    const r = await cal.events.move({ calendarId: depuis, eventId: b.calendarEventId, destination: vers, sendUpdates: 'none' });
-    ev = r.data || {};
+    try {
+      const r = await cal.events.move({ calendarId: depuis, eventId: b.calendarEventId, destination: vers, sendUpdates: 'none' });
+      ev = r.data || {};
+    } catch (e) {
+      // Cas réel (01/12/2026, RDV de Claire) : la copie de l'événement sur cet
+      // agenda est une copie d'INVITÉ (l'organisateur est un autre agenda du
+      // même compte) — Google refuse de la déplacer. Elle est donc déjà
+      // visible dans l'agenda partagé : on la laisse où elle est (même Meet,
+      // aucun e-mail), seul le RDV change de titulaire.
+      if (/organizer|attendee/i.test(String(e && e.message))) {
+        return { calendarIdUsed: depuis, calendarEventLink: b.calendarEventLink || null, laisse: true };
+      }
+      throw e;
+    }
   } else {
     ev = (await cal.events.get({ calendarId: vers, eventId: b.calendarEventId })).data || {};
   }
@@ -674,7 +686,8 @@ async function executer(plan, par) {
       let ag = {};
       if (r.mode === 'deplace') {
         ag = await deplacerEvenement(ctx, Object.assign({ id: b.id }, fb));
-        item.agenda = 'déplacé';
+        item.agenda = ag.laisse ? 'laissé en place (déjà visible dans l\'agenda partagé)' : 'déplacé';
+        delete ag.laisse;
       } else {
         const rc = await recreerEvenement(ctx, Object.assign({ id: b.id }, fb));
         ag = rc.patch;
