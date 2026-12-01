@@ -148,6 +148,23 @@ async function lireEquipe() {
   return out;
 }
 
+function normNom(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+}
+
+// Un membre par son identifiant (slug), sinon par son nom s'il n'y en a
+// qu'un qui correspond (« claire », « Claire Deguelle »).
+function trouverMembre(equipe, cle) {
+  const exact = equipe.find(function (m) { return m.slug === cle; });
+  if (exact) return exact;
+  const n = normNom(cle);
+  if (!n) return null;
+  const c = equipe.filter(function (m) {
+    return [m.slug, m.shortName, m.displayName, m.fullName].some(function (v) { const x = normNom(v); return x && (x === n || x.indexOf(n) === 0); });
+  });
+  return c.length === 1 ? c[0] : null;
+}
+
 function nomMembre(m) { return (m && (m.fullName || m.displayName || m.shortName || m.slug)) || '?'; }
 function prenomMembre(m) { return (m && (m.shortName || String(m.displayName || m.fullName || m.slug || '').split(' ')[0])) || '?'; }
 
@@ -477,10 +494,11 @@ function htmlConflit(ctx, b, d) {
 
 async function construire(params) {
   const equipe = await lireEquipe();
-  const de = equipe.find(function (m) { return m.slug === params.fromSlug; });
-  const vers = equipe.find(function (m) { return m.slug === params.toSlug; });
-  if (!de) throw Object.assign(new Error('membre source « ' + params.fromSlug + ' » introuvable dans l\'équipe'), { statusCode: 400 });
-  if (!vers) throw Object.assign(new Error('destinataire « ' + params.toSlug + ' » introuvable dans l\'équipe'), { statusCode: 400 });
+  const de = trouverMembre(equipe, params.fromSlug);
+  const vers = trouverMembre(equipe, params.toSlug);
+  const roster = equipe.map(function (m) { return m.slug + ' (' + nomMembre(m) + (m.active === false ? ', inactif' : '') + ')'; }).join(', ');
+  if (!de) throw Object.assign(new Error('membre source « ' + params.fromSlug + ' » introuvable dans l\'équipe. Membres : ' + roster), { statusCode: 400 });
+  if (!vers) throw Object.assign(new Error('destinataire « ' + params.toSlug + ' » introuvable dans l\'équipe. Membres : ' + roster), { statusCode: 400 });
   if (de.slug === vers.slug) throw Object.assign(new Error('source et destinataire identiques'), { statusCode: 400 });
   if (vers.active === false || vers.departed === true) throw Object.assign(new Error('le destinataire n\'est pas un membre actif'), { statusCode: 400 });
   if (!vers.firebaseUid) throw Object.assign(new Error('le destinataire n\'a pas de compte relié (firebaseUid)'), { statusCode: 400 });
