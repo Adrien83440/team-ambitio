@@ -66,7 +66,8 @@
     'usa': 'US', 'etats unis d amerique': 'US', 'united states': 'US', 'republique tcheque': 'CZ', 'czechia': 'CZ',
     'luxemburg': 'LU', 'greece': 'GR', 'portugal': 'PT', 'ireland': 'IE', 'eire': 'IE', 'principaute de monaco': 'MC',
     'dubai': 'AE', 'emirats': 'AE', 'maurice ile': 'MU', 'ile maurice': 'MU', 'cote divoire': 'CI',
-    'reunion': 'FR', 'la reunion': 'FR', 'guadeloupe': 'FR', 'martinique': 'FR', 'guyane': 'FR', 'mayotte': 'FR',
+    'reunion': 'FR', 'la reunion': 'FR', 'ile de la reunion': 'FR', 'guadeloupe': 'FR', 'martinique': 'FR', 'guyane': 'FR',
+    'guyane francaise': 'FR', 'mayotte': 'FR',
   };
   function fold(s) {
     return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -84,6 +85,10 @@
     if (/^[A-Z]{2}$/.test(up)) {
       if (up === 'EL') return 'GR';
       if (up === 'UK') return 'GB';
+      /* Départements d'outre-mer : codes ISO propres (GoCardless pose « RE »),
+         mais ce sont des sociétés françaises (SIRET, annuaire de la facturation
+         électronique) : pays FR, le régime DOM se lit à part (domDe). */
+      if (DOM_ISO[up]) return 'FR';
       return up;
     }
     return PAR_NOM[fold(s)] || '';
@@ -91,14 +96,52 @@
   function nomPays(iso) { return NOMS[iso] || iso || ''; }
   function estUE(iso) { return UE.indexOf(iso) >= 0; }
 
+  /* ── Départements d'outre-mer (01/12/2026, cas réel : une cliente dont la
+     société est immatriculée à La Réunion) ──────────────────────────────
+     Territoires à part pour la TVA (correction du 01/12/2026, position
+     d'Adrien vérifiée dans la doctrine) :
+       · Guadeloupe, Martinique, La Réunion (régime 'dom') : l'autoliquidation
+         de l'article 283-2 du CGI NE s'applique PAS quand le prestataire est
+         établi en métropole et le preneur assujetti dans l'un de ces
+         départements (BOFiP, BOI-TVA-DECLA-10-10-20 ; BOI-TVA-GEO-20-40) :
+         Ambitio reste redevable et facture la TVA au taux des DOM, 8,5 %
+         (taux normal ; 2,1 % taux réduit, sans objet ici) ;
+       · Guyane, Mayotte (régime 'dom_hors') : TVA non applicable (article
+         294-1 du CGI) ; aucun code Qonto français dédié (S259 par défaut).
+     À faire confirmer par l'expert-comptable.
+     Détection : code postal du siège 971 / 972 / 974 (dom) ou 973 / 976
+     (dom_hors), ou code / nom du territoire dans le champ Pays. */
+  var DOM_ISO = { GP: 'dom', MQ: 'dom', RE: 'dom', GF: 'dom_hors', YT: 'dom_hors' };
+  var DOM_CP = { '971': 'dom', '972': 'dom', '974': 'dom', '973': 'dom_hors', '976': 'dom_hors' };
+  var DOM_NOMS = { 'guadeloupe': 'dom', 'martinique': 'dom', 'reunion': 'dom', 'la reunion': 'dom', 'ile de la reunion': 'dom',
+    'guyane': 'dom_hors', 'guyane francaise': 'dom_hors', 'mayotte': 'dom_hors' };
+  /* 'dom' | 'dom_hors' | '' pour une fiche (adresse + pays). */
+  function domDe(c) {
+    var a = (c && c.address) || {};
+    var code = String(a.countryCode || '').toUpperCase();
+    if (DOM_ISO[code]) return DOM_ISO[code];
+    var pays = String(a.country || '').trim();
+    if (/^[A-Za-z]{2}$/.test(pays) && DOM_ISO[pays.toUpperCase()]) return DOM_ISO[pays.toUpperCase()];
+    if (DOM_NOMS[fold(pays)]) return DOM_NOMS[fold(pays)];
+    var cp = String(a.postalCode || '').replace(/\s+/g, '');
+    if (/^97\d{3}$/.test(cp) && (!pays || isoPays(pays) === 'FR')) return DOM_CP[cp.slice(0, 3)] || '';
+    return '';
+  }
+
+  var MENTION_DOM = 'TVA au taux applicable en Guadeloupe, en Martinique et à La Réunion (8,5 %) : '
+    + 'prestation de services rendue à un preneur établi dans l\'un de ces départements.';
+  var MENTION_DOM_HORS = 'TVA non applicable — article 294-1 du CGI (preneur établi en Guyane ou à Mayotte).';
+
   var MENTION_UE = 'Autoliquidation — TVA due par le preneur (article 196 de la directive 2006/112/CE). '
     + 'Prestation de services non soumise à la TVA française (article 259-1 du CGI).';
   var MENTION_HORS_UE = 'TVA non applicable — article 259-1 du CGI (prestation de services à un preneur établi hors de l\'Union européenne).';
 
   var REGIMES = {
-    fr: { code: 'fr', exonere: false, libelle: 'France — TVA 20 %', court: 'TVA FR', mention: '', qonto: '' },
-    ue: { code: 'ue', exonere: true, libelle: 'Union européenne — autoliquidation', court: 'Autoliquidation UE', mention: MENTION_UE, qonto: 'S259' },
-    hors_ue: { code: 'hors_ue', exonere: true, libelle: 'Hors UE — TVA non applicable (art. 259-1)', court: 'Hors UE', mention: MENTION_HORS_UE, qonto: 'S259' },
+    fr: { code: 'fr', exonere: false, taux: 20, libelle: 'France — TVA 20 %', court: 'TVA FR', mention: '', qonto: '' },
+    ue: { code: 'ue', exonere: true, taux: 0, libelle: 'Union européenne — autoliquidation', court: 'Autoliquidation UE', mention: MENTION_UE, qonto: 'S259' },
+    hors_ue: { code: 'hors_ue', exonere: true, taux: 0, libelle: 'Hors UE — TVA non applicable (art. 259-1)', court: 'Hors UE', mention: MENTION_HORS_UE, qonto: 'S259' },
+    dom: { code: 'dom', exonere: false, taux: 8.5, libelle: 'DOM (Guadeloupe, Martinique, Réunion) — TVA 8,5 %', court: 'TVA DOM 8,5 %', mention: MENTION_DOM, qonto: '' },
+    dom_hors: { code: 'dom_hors', exonere: true, taux: 0, libelle: 'Guyane, Mayotte — TVA non applicable (art. 294-1)', court: 'Hors TVA (Guyane, Mayotte)', mention: MENTION_DOM_HORS, qonto: 'S259' },
   };
   function copie(r, extra) {
     var o = {};
@@ -129,7 +172,9 @@
     var force = REGIMES[c.vatRegime] ? c.vatRegime : '';
     var auto;
     var alerte = '';
-    if (!iso) { auto = 'fr'; alerte = 'pays_inconnu'; }
+    var dom = domDe(c);
+    if (dom) auto = dom;
+    else if (!iso) { auto = 'fr'; alerte = 'pays_inconnu'; }
     else if (TVA_FRANCE.indexOf(iso) >= 0) auto = 'fr';
     else if (estUE(iso)) { if (tvaEtrangere(c)) auto = 'ue'; else { auto = 'fr'; alerte = 'ue_sans_tva'; } }
     else auto = 'hors_ue';
@@ -143,7 +188,9 @@
      France sans champ country, 'CA', ou code ISO — api/_companyForeign.js). */
   function regimeSociete(co) {
     co = co || {};
-    if (!co.country || co.country === 'FR') return copie(REGIMES.fr, { iso: 'FR' });
+    /* Société française : régime DOM si son siège est outre-mer (code postal
+       97x du registre ou de la saisie). */
+    if (!co.country || co.country === 'FR') return regimeClient({ address: { postalCode: (co.address || {}).postalCode || '', country: 'France' } });
     var iso = co.country === 'XX' ? isoPays(co.countryLabel) : co.country;
     /* « Autre pays » au nom inconnu : il n'est pas dans la liste, qui compte
        tous les États de l'UE → hors UE. */
@@ -153,6 +200,7 @@
 
   return {
     UE: UE, NOMS: NOMS, REGIMES: REGIMES, MENTION_UE: MENTION_UE, MENTION_HORS_UE: MENTION_HORS_UE,
+    MENTION_DOM: MENTION_DOM, MENTION_DOM_HORS: MENTION_DOM_HORS, domDe: domDe,
     isoPays: isoPays, nomPays: nomPays, estUE: estUE, paysDeFiche: paysDeFiche, tvaEtrangere: tvaEtrangere,
     regimeClient: regimeClient, regimeSociete: regimeSociete,
   };

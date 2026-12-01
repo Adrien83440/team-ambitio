@@ -3373,7 +3373,7 @@ function renderForeignClients() {
   var list = clientsCache.filter(function (c) {
     if (c.archived) return false;
     var r = VatRegime.regimeClient(c);
-    return (r.iso && r.iso !== 'FR') || r.alerte === 'pays_inconnu' || r.source === 'fiche';
+    return (r.iso && r.iso !== 'FR') || r.code !== 'fr' || r.alerte === 'pays_inconnu' || r.source === 'fiche';
   });
   if (!list.length) { panel.style.display = 'none'; return; }
   var nAl = 0;
@@ -3382,14 +3382,14 @@ function renderForeignClients() {
     if (r.alerte) nAl++;
     return '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px">'
       + '<div style="flex:1;min-width:0"><div style="color:var(--text);font-weight:600">' + escapeHtml(qrLabel(c)) + '</div>'
-      + '<div style="color:var(--muted);font-size:11px">' + escapeHtml((r.iso ? VatRegime.nomPays(r.iso) : ((c.address || {}).country || '?')) + (c.vatNumber ? ' · TVA ' + c.vatNumber : '')) + '</div></div>'
+      + '<div style="color:var(--muted);font-size:11px">' + escapeHtml((r.code === 'dom' || r.code === 'dom_hors' ? 'Outre-mer (' + (((c.address || {}).postalCode) || ((c.address || {}).country) || '') + ')' : (r.iso ? VatRegime.nomPays(r.iso) : ((c.address || {}).country || '?'))) + (c.vatNumber ? ' · TVA ' + c.vatNumber : '')) + '</div></div>'
       + '<div style="font-size:11.5px;text-align:right">' + escapeHtml(r.libelle) + (r.source === 'fiche' ? ' <span style="color:var(--muted)">(fixé)</span>' : '')
       + (r.alerte ? '<div style="color:#f59e0b">⚠️ ' + escapeHtml(ETR_ALERTES[r.alerte] || r.alerte) + '</div>' : '') + '</div>'
       + '<button class="bill-btn bill-btn-ghost" style="font-size:11px;padding:4px 10px;flex-shrink:0" data-qr-edit="' + escapeHtml(c.id) + '">Ouvrir →</button></div>';
   }).join('');
   panel.style.display = 'block';
   panel.innerHTML = '<div style="padding:14px 16px;background:rgba(59,130,246,.06);border:1px solid rgba(59,130,246,.25);border-radius:10px">'
-    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><strong style="font-size:13px">🌍 ' + list.length + ' client' + (list.length > 1 ? 's' : '') + ' hors de France</strong>'
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><strong style="font-size:13px">🌍 ' + list.length + ' client' + (list.length > 1 ? 's' : '') + ' hors de France métropolitaine</strong>'
     + (nAl ? '<span style="font-size:12px;color:#f59e0b">' + nAl + ' à vérifier</span>' : '')
     + '<button class="bill-btn bill-btn-ghost" style="margin-left:auto;font-size:11px;padding:4px 10px" onclick="var l=document.getElementById(\'etrList\');l.style.display=l.style.display===\'none\'?\'block\':\'none\'">Voir la liste</button></div>'
     + '<div style="font-size:11px;color:var(--muted);margin-top:6px">Le régime s\'applique à la validation : un brouillon calculé avec la TVA française pour un client exonéré est recalculé sur le montant prélevé (HT = montant prélevé, TVA 0) et porte la mention légale. Une facture déjà numérotée n\'est jamais modifiée.</div>'
@@ -3401,14 +3401,14 @@ function ctRegimeHint() {
   var help = document.getElementById('ctRegimeHelp');
   if (!help || !window.VatRegime) return;
   var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
-  var r = VatRegime.regimeClient({ vatRegime: g('ctVatRegime'), vatNumber: g('ctVatNumber'), address: { country: g('ctAddrCountry') || 'France' } });
+  var r = VatRegime.regimeClient({ vatRegime: g('ctVatRegime'), vatNumber: g('ctVatNumber'), address: { country: g('ctAddrCountry') || 'France', postalCode: g('ctAddrPostal') } });
   help.innerHTML = '→ <strong>' + escapeHtml(r.libelle) + '</strong>' + (r.iso && r.iso !== 'FR' ? ' · ' + escapeHtml(VatRegime.nomPays(r.iso)) : '')
     + (r.alerte ? ' <span style="color:#f59e0b">⚠️ ' + escapeHtml(ETR_ALERTES[r.alerte] || r.alerte) + '</span>' : '')
     + (r.mention ? '<div style="margin-top:3px">Mention imprimée : « ' + escapeHtml(r.mention) + ' »</div>' : '');
 }
 document.addEventListener('input', function (e) {
   var id = e.target && e.target.id;
-  if (id === 'ctVatNumber' || id === 'ctAddrCountry') ctRegimeHint();
+  if (id === 'ctVatNumber' || id === 'ctAddrCountry' || id === 'ctAddrPostal') ctRegimeHint();
 });
 
 /* Déclaration européenne de services : factures du mois en autoliquidation. */
@@ -3695,7 +3695,7 @@ function openClientDrawer(clientId) {
   html += '    <div class="bill-form-row"><label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;color:var(--text)"><input type="checkbox" id="ctVatExempt" ' + (data.vatExempt ? 'checked' : '') + '/> Client exonéré de TVA (auto-liquidation, hors UE…)</label></div>';
   html += '  </div>';
   /* Régime de TVA (01/12/2026) : déduit du pays et du n° de TVA, ou fixé ici. */
-  var regOpts = [['', 'Automatique (déduit du pays et du n° de TVA)'], ['fr', 'France — TVA 20 %'], ['ue', 'Union européenne — autoliquidation'], ['hors_ue', 'Hors UE — TVA non applicable (art. 259-1)']];
+  var regOpts = [['', 'Automatique (déduit du pays et du n° de TVA)'], ['fr', 'France — TVA 20 %'], ['ue', 'Union européenne — autoliquidation'], ['hors_ue', 'Hors UE — TVA non applicable (art. 259-1)'], ['dom', 'DOM (Guadeloupe, Martinique, Réunion) — TVA 8,5 %'], ['dom_hors', 'Guyane, Mayotte — TVA non applicable (art. 294-1)']];
   html += '  <div class="bill-form-grid full" style="margin-top:10px"><div class="bill-form-row"><div class="bill-label">Régime de TVA</div><select class="bill-select" id="ctVatRegime" onchange="ctRegimeHint()">';
   regOpts.forEach(function (o) { html += '<option value="' + o[0] + '"' + ((data.vatRegime || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; });
   html += '</select><div class="bill-help" id="ctRegimeHelp" style="font-size:11px;margin-top:4px"></div></div></div>';
@@ -3973,7 +3973,7 @@ async function saveClient() {
   const regSel = v('ctVatRegime');
   const countryTxt = v('ctAddrCountry') || 'France';
   const countryIso = VatRegime.isoPays(countryTxt);
-  const effReg = VatRegime.regimeClient({ vatRegime: regSel, vatNumber: vatNumber, address: { country: countryTxt } });
+  const effReg = VatRegime.regimeClient({ vatRegime: regSel, vatNumber: vatNumber, address: { country: countryTxt, postalCode: postal } });
   if (regSel === 'ue' && !VatRegime.tvaEtrangere({ vatNumber: vatNumber })) return toast('Autoliquidation : le n° de TVA intracommunautaire du client (hors FR) est obligatoire', true);
   const prevClient = editingClientId ? (clientsCache.find(function (x) { return x.id === editingClientId; }) || {}) : {};
   const exemptBox = !!document.getElementById('ctVatExempt') && document.getElementById('ctVatExempt').checked;
@@ -5960,7 +5960,7 @@ function renderVariantsRows() {
     html += '    <div class="bill-form-row"><div class="bill-label">Prix HT (€) <span class="bill-req">*</span></div><input class="bill-input" data-vrow="' + i + '" data-vfield="priceHt" type="number" min="0" step="0.01" value="' + attr(v.priceHt != null ? v.priceHt : '') + '" oninput="updateVariantField(this)"/></div>';
     html += '    <div class="bill-form-row"><div class="bill-label">TVA (%)</div>';
     html += '      <select class="bill-select" data-vrow="' + i + '" data-vfield="vatRate" onchange="updateVariantField(this)">';
-    const rates = [20, 10, 5.5, 2.1, 0];
+    const rates = [20, 10, 8.5, 5.5, 2.1, 0];
     for (let r = 0; r < rates.length; r++) {
       html += '<option value="' + rates[r] + '"' + ((v.vatRate != null ? v.vatRate : 20) == rates[r] ? ' selected' : '') + '>' + rates[r] + ' %</option>';
     }
