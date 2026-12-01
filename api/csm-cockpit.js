@@ -116,6 +116,7 @@ async function detail(id) {
   const pays = H.paymentsOf(c, ctx).map(function (p) {
     return { id: p.id, description: p.description || '', status: p.status, totalAmount: Number(p.totalAmount) || 0, paidAmount: Number(p.paidAmount) || 0,
       paidCount: Number(p.paidCount) || 0, installmentsCount: Number(p.installmentsCount) || 1, installmentAmount: Number(p.installmentAmount) || 0,
+      firstInstallmentAmount: p.firstInstallmentAmount != null ? Number(p.firstInstallmentAmount) : null,
       startDate: p.startDate || null, lastPaymentFailure: p.lastPaymentFailure || null, recouvrement: p.recouvrement || null };
   });
   const ics = H.invoiceClientsOf(c, ctx).map(function (ic) { return { id: ic.id, companyName: ic.companyName || '', clientStatus: ic.clientStatus || '' }; });

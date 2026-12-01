@@ -2557,7 +2557,7 @@ function renderPayCard(item, kind){
   h += '<div class="csm-card-meta">';
   h += '<span class="csm-badge ' + ps.cls + '">' + ps.label + '</span>';
   if(prog) h += '<span title="Progression">📊 ' + prog + pctBar + '</span>';
-  if(p.installmentAmount && p.installmentsCount > 1) h += '<span>' + fmtEuro(p.installmentAmount) + '/mois</span>';
+  if(p.installmentAmount && p.installmentsCount > 1) h += '<span>' + fmtEuro(p.installmentAmount) + '/mois' + (p.firstInstallmentAmount != null && Math.abs(p.firstInstallmentAmount - p.installmentAmount) >= 0.01 ? ' (1er : ' + fmtEuro(p.firstInstallmentAmount) + ')' : '') + '</span>';
   if(p.paiementPlateforme) h += '<span>🏦 ' + esc(p.paiementPlateforme) + '</span>';
   if(ctxInfo) h += ctxInfo;
   h += '</div></div>';
@@ -3201,7 +3201,7 @@ function renderModal(){
       h += '<div style="font-size:11px;color:var(--ink-muted);margin-top:2px">';
       h += '<span class="csm-badge ' + ps.cls + '" style="font-size:10px;padding:2px 7px">' + ps.label + '</span> · ';
       h += typeLabel + (prog ? ' · ' + prog + ' échéances' : '');
-      if(p.installmentAmount && p.installmentsCount > 1) h += ' · ' + fmtEuro(p.installmentAmount) + '/mois';
+      if(p.installmentAmount && p.installmentsCount > 1) h += ' · ' + fmtEuro(p.installmentAmount) + '/mois' + (p.firstInstallmentAmount != null && Math.abs(p.firstInstallmentAmount - p.installmentAmount) >= 0.01 ? ' (1er : ' + fmtEuro(p.firstInstallmentAmount) + ')' : '');
       h += '</div></div>';
       h += '<div style="text-align:right">';
       if(p.paidAmount) h += '<div style="font-size:13px;font-weight:700;color:#34d399">' + fmtEuro(p.paidAmount) + ' collecté</div>';

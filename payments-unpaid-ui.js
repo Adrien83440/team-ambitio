@@ -85,7 +85,7 @@
       h += '<span class="up-amt">' + eur(it.dueAmount) + ' restant</span></div>';
       h += '<div class="up-iss">' + it.issues.map(function (x) { return '<span class="up-chip">' + esc(x) + '</span>'; }).join('') +
         (rec.status ? '<span class="up-chip rec">' + esc(REC[rec.status] || rec.status) + '</span>' : '') + '</div>';
-      h += '<div class="up-meta">' + esc([it.description, it.installmentsCount > 1 ? it.paidCount + '/' + it.installmentsCount + ' échéances de ' + eur(it.installmentAmount) : '', eur(it.paidAmount) + ' encaissés sur ' + eur(it.totalAmount), it.closer ? 'closer ' + it.closer : '', it.phone, it.email].filter(Boolean).join(' · ')) + '</div>';
+      h += '<div class="up-meta">' + esc([it.description, it.installmentsCount > 1 ? it.paidCount + '/' + it.installmentsCount + ' échéances de ' + eur(it.installmentAmount) + (it.firstInstallmentAmount != null && Math.abs(it.firstInstallmentAmount - it.installmentAmount) >= 0.01 ? ' (1re : ' + eur(it.firstInstallmentAmount) + ')' : '') : '', eur(it.paidAmount) + ' encaissés sur ' + eur(it.totalAmount), it.closer ? 'closer ' + it.closer : '', it.phone, it.email].filter(Boolean).join(' · ')) + '</div>';
       h += '<div class="up-body"><div style="font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Historique GoCardless</div><div data-uphist="' + esc(it.id) + '">' + historyHtml(it.id) + '</div>';
       h += '<div class="up-rec"><select data-uprec="' + esc(it.id) + '">';
       Object.keys(REC).forEach(function (s) { h += '<option value="' + s + '"' + ((rec.status || '') === s ? ' selected' : '') + '>' + REC[s] + '</option>'; });

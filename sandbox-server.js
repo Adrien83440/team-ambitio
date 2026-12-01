@@ -3,7 +3,7 @@
    NE PAS ÉDITER : relancer `node scripts/build-sandbox-server.js`.
    Le vrai code serveur (api/*) empaqueté pour le bac à sable closer,
    branché sur la fausse base et des services simulés. Rien ne sort.
-   Modules : ./api/sign-session.js, ./api/_parseBody.js, ./api/_sign-core.js, ./api/_companyLookup.js, ./api/_companyForeign.js, ./api/_sign-pdf.js, ./api/_contract-render.js, ./api/_sign-brand.js, ./api/_closeSms.js, ./api/_twilioClient.js, ./api/signature-otp.js, ./api/signature-send-link.js, ./api/_verifyFirebaseAuth.js, ./api/signature-completed.js, ./api/gocardless-billing-request.js, ./api/gocardless-finalize.js, ./api/gocardless-payment.js, ./api/_accesPaiement.js, ./demarrage-core.js, ./api/payments-send-mandate-sms.js, ./api/payments-send-mandate-email.js
+   Modules : ./api/sign-session.js, ./api/_parseBody.js, ./api/_sign-core.js, ./api/_companyLookup.js, ./api/_companyForeign.js, ./api/_sign-pdf.js, ./api/_contract-render.js, ./api/_sign-brand.js, ./api/_closeSms.js, ./api/_twilioClient.js, ./api/signature-otp.js, ./api/signature-send-link.js, ./api/_verifyFirebaseAuth.js, ./api/signature-completed.js, ./api/gocardless-billing-request.js, ./api/gocardless-finalize.js, ./api/gocardless-payment.js, ./api/_accesPaiement.js, ./demarrage-core.js, ./echeancier-core.js, ./api/payments-send-mandate-sms.js, ./api/payments-send-mandate-email.js
    ═══════════════════════════════════════════════════════════════════════ */
 (function () {
 /* ═══════════════════════════════════════════════════════════════════════
@@ -259,6 +259,14 @@ const __gc = {
       const sb = { kind: 'subscription', id: id, amount: s.amount, currency: s.currency, interval_unit: s.interval_unit, interval: s.interval, count: s.count, start_date: s.start_date, name: s.name, status: 'active', paid: 0, links: s.links || {}, created_at: new Date().toISOString() };
       await __gc.put(id, sb);
       return { status: 201, json: { subscriptions: sb } };
+    }
+    /* Échéancier (paiement fractionné, 01/12/2026) : montants et dates tels
+       que demandés ; le bac à sable encaisse la 1re échéance (sandbox-closer.js). */
+    if (method === 'POST' && path === '/instalment_schedules/create_with_dates') {
+      const s = body.instalment_schedules || {}, id = __id('IS00');
+      const is = { kind: 'instalment_schedule', id: id, name: s.name, currency: s.currency, total_amount: s.total_amount, instalments: s.instalments || [], status: 'active', paid: 0, links: s.links || {}, metadata: s.metadata || {}, created_at: new Date().toISOString() };
+      await __gc.put(id, is);
+      return { status: 201, json: { instalment_schedules: is } };
     }
     return { status: 400, json: { error: { message: 'Endpoint GoCardless non simulé : ' + method + ' ' + path, code: 400 } } };
   },
@@ -3843,7 +3851,12 @@ function offreDe(lead, sig) {
 
 function montantDe(pay) {
   const n = Number(pay.installmentsCount) || 1;
-  if (pay.type === 'installments' && n > 1) return n + ' × ' + euros(pay.installmentAmount);
+  if (pay.type === 'installments' && n > 1) {
+    /* 1er prélèvement différent des suivants (échéancier, 01/12/2026). */
+    const f = pay.firstInstallmentAmount;
+    if (f != null && Math.abs(Number(f) - Number(pay.installmentAmount)) >= 0.01) return '1er ' + euros(f) + ' puis ' + (n - 1) + ' × ' + euros(pay.installmentAmount);
+    return n + ' × ' + euros(pay.installmentAmount);
+  }
   return 'PIF ' + euros(pay.totalAmount);
 }
 
@@ -5333,7 +5346,7 @@ module.exports = async (req, res) => {
     await db.runTransaction(async (t) => {
       const cur = (await t.get(paySnap.ref)).data() || {};
       const movable = !cur.status || ['draft', 'pending_mandate', 'mandate_failed'].includes(cur.status);
-      if (!movable || cur.gcPaymentId || cur.gcSubscriptionId) delete update.status;
+      if (!movable || cur.gcPaymentId || cur.gcSubscriptionId || cur.gcInstalmentScheduleId) delete update.status;
       else if (update.status !== 'mandate_active' && cur.gcMandateId) delete update.status;
       t.update(paySnap.ref, update);
     });
@@ -5363,13 +5376,17 @@ module.exports = async (req, res) => {
 }};
 
 /* ── ./api/gocardless-payment.js ── */
-__defs["./api/gocardless-payment.js"] = { map: {"./_verifyFirebaseAuth":"./api/_verifyFirebaseAuth.js","./_parseBody":"./api/_parseBody.js","./_closeSms":"./api/_closeSms.js","./_accesPaiement":"./api/_accesPaiement.js"}, shims: {"./_firebaseAdmin": function () { return __shim['./_firebaseAdmin']; }}, fn: function (module, exports, require) {
+__defs["./api/gocardless-payment.js"] = { map: {"./_verifyFirebaseAuth":"./api/_verifyFirebaseAuth.js","./_parseBody":"./api/_parseBody.js","./_closeSms":"./api/_closeSms.js","./_accesPaiement":"./api/_accesPaiement.js","../echeancier-core.js":"./echeancier-core.js"}, shims: {"./_firebaseAdmin": function () { return __shim['./_firebaseAdmin']; }}, fn: function (module, exports, require) {
 // ==========================================================================
 // api/gocardless-payment.js
 // --------------------------------------------------------------------------
 // Déclenche un paiement GoCardless sur un mandat existant.
 // - Paiement intégral  → POST /payments
-// - Fractionné         → POST /subscriptions
+// - Fractionné         → POST /instalment_schedules/create_with_dates
+//   (01/12/2026, demande d'Adrien : un paiement fractionné est UN paiement
+//   global découpé, l'« Instalment » de GoCardless — plus un abonnement.
+//   Le 1er prélèvement peut différer des suivants : echeancier-core.js.
+//   Les paiements fractionnés déjà lancés en abonnement continuent tels quels.)
 //
 // Body : { paymentId }
 // Auth : Bearer Firebase ID token — admin, flag paymentsTrigger (tout rôle),
@@ -5381,6 +5398,7 @@ const { requirePaymentsTrigger } = require('./_verifyFirebaseAuth');
 const parseBody = require('./_parseBody');
 const { notifyCloseSms } = require('./_closeSms');
 const { ouvrirSiPaye } = require('./_accesPaiement');
+const Echeancier = require('../echeancier-core.js');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox'
   ? 'https://api-sandbox.gocardless.com'
@@ -5424,24 +5442,23 @@ module.exports = async (req, res) => {
     if (!pay.gcMandateId) {
       res.status(400).json({ error: 'Aucun mandat actif — le client doit d\'abord renseigner son IBAN' }); return;
     }
-    if (pay.gcPaymentId || pay.gcSubscriptionId) {
+    if (pay.gcPaymentId || pay.gcSubscriptionId || pay.gcInstalmentScheduleId) {
       res.status(400).json({ error: 'Un paiement ou abonnement existe déjà pour ce mandat' }); return;
     }
 
-    const amountCents = Math.round(pay.installmentAmount * 100);
     const description = pay.description || 'Programme Business Phénix';
 
     let gcId, gcType, update;
 
     if (pay.type === 'installments' && pay.installmentsCount > 1) {
-      // Abonnement mensuel
+      // Échéancier GoCardless (Instalment) : un montant et une date par prélèvement.
+      const rep = Echeancier.duPaiement(pay);
+      if (!rep || !rep.ok) { res.status(400).json({ error: (rep && rep.erreur) || 'Échéancier invalide' }); return; }
       let startDate = pay.startDate || new Date().toISOString().slice(0, 10);
 
-      // GoCardless refuse une start_date antérieure à la première date de
-      // prélèvement possible du mandat (préavis SEPA). On lit
-      // next_possible_charge_date et on cale la start_date dessus si la date
-      // voulue est trop tôt, pour éviter le 422
-      // "must be on or after mandate's next_possible_charge_date".
+      // GoCardless refuse une date antérieure à la première date de
+      // prélèvement possible du mandat (préavis SEPA) : on cale le 1er
+      // prélèvement dessus si la date voulue est trop tôt.
       try {
         const mandateResp = await gcRequest('GET', `/mandates/${pay.gcMandateId}`);
         const npcd = mandateResp && mandateResp.mandates && mandateResp.mandates.next_possible_charge_date;
@@ -5450,25 +5467,32 @@ module.exports = async (req, res) => {
         console.warn('[gocardless-payment] lecture mandat impossible, start_date conservée:', mErr.message);
       }
 
-      const subResp = await gcRequest('POST', '/subscriptions', {
-        subscriptions: {
-          amount: amountCents,
+      const dates = Echeancier.dates(startDate, rep.centimes.length);
+      const n = rep.centimes.length;
+      const instalments = rep.centimes.map(function (c, k) {
+        return { amount: c, charge_date: dates[k], description: ('Échéance ' + (k + 1) + '/' + n + ' — ' + description).slice(0, 140) };
+      });
+      const isResp = await gcRequest('POST', '/instalment_schedules/create_with_dates', {
+        instalment_schedules: {
+          name: description.slice(0, 140),
           currency: 'EUR',
-          interval_unit: 'monthly',
-          interval: 1,
-          count: pay.installmentsCount,
-          start_date: startDate,
-          name: description,
+          total_amount: rep.centimes.reduce(function (a, b) { return a + b; }, 0),
+          instalments: instalments,
+          metadata: { team_payment: String(paymentId).slice(0, 50) },
           links: { mandate: pay.gcMandateId }
         }
       });
-      gcId = subResp.subscriptions.id;
-      gcType = 'subscription';
+      gcId = isResp.instalment_schedules.id;
+      gcType = 'instalment_schedule';
       update = {
-        gcSubscriptionId: gcId,
+        gcInstalmentScheduleId: gcId,
+        gcScheduleStatus: isResp.instalment_schedules.status || 'pending',
         status: 'active',
         paidCount: 0,
         startDate,
+        firstInstallmentAmount: rep.premier,
+        installmentAmount: rep.suivant,
+        echeances: rep.montants.map(function (m, k) { return { n: k + 1, date: dates[k], amount: m }; }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       };
     } else {
@@ -5778,7 +5802,7 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
   function premierRejet(paiements) {
     var liste = paiements || [];
     if (liste.some(function (p) { return p && (Number(p.paidCount) > 0 || Number(p.paidAmount) > 0); })) return false;
-    var partis = liste.filter(function (p) { return p && (p.gcPaymentId || p.gcSubscriptionId); })
+    var partis = liste.filter(function (p) { return p && (p.gcPaymentId || p.gcSubscriptionId || p.gcInstalmentScheduleId); })
       .sort(function (a, b) { return msDe(b.createdAt) - msDe(a.createdAt); });
     var d = partis[0];
     if (!d) return false;
@@ -5799,6 +5823,94 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
     enAttente: enAttente, debut: debut, dateValable: dateValable, resume: resume, badge: badge,
     paiementOk: paiementOk, prelevementDecale: prelevementDecale, premierRejet: premierRejet, conditions: conditions, msDe: msDe
   };
+}));
+
+}};
+
+/* ── ./echeancier-core.js ── */
+__defs["./echeancier-core.js"] = { map: {}, shims: {}, fn: function (module, exports, require) {
+/* ═══════════════════════════════════════════════════════════════════════
+   echeancier-core.js — PAIEMENT FRACTIONNÉ : MONTANTS ET DATES (navigateur ↔ serveur)
+   ─────────────────────────────────────────────────────────────────────────
+   01/12/2026 (demande d'Adrien) : un paiement fractionné est UN paiement
+   global découpé en N prélèvements — l'« Instalment » (échéancier) de
+   GoCardless, plus un abonnement. Le 1er prélèvement peut différer des
+   suivants : on le fixe, le reste se répartit à parts égales.
+     ex. 7 200 € TTC en 6 ; 1er à 600 € → 600 + 5 × 1 320 € (500 € HT + 5 × 1 100 € HT).
+
+   Règles (une seule fois, ici) :
+     · tout se calcule en CENTIMES, le total prélevé = le total du paiement,
+       au centime ;
+     · les mensualités suivantes sont arrondies au centime inférieur, les
+       centimes d'écart vont sur le 1er prélèvement (affichés avant création) ;
+     · sans 1er prélèvement saisi : parts égales, les centimes d'écart sur le 1er ;
+     · au moins 2 prélèvements, 1er > 0 et < total, chaque suivant > 0.
+   Dates : une par mois à partir du 1er prélèvement, même quantième ; un mois
+   trop court prend son dernier jour (31/01 → 28/02 → 31/03).
+
+   Lu par payments.html (aperçu, enregistrement) et api/gocardless-payment.js
+   (création de l'échéancier GoCardless). ES5, aucune dépendance.
+   ═══════════════════════════════════════════════════════════════════════ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Echeancier = factory();
+}(this, function () {
+  'use strict';
+
+  function cents(eur) { return Math.round((Number(eur) || 0) * 100); }
+  function eur(c) { return Math.round(c) / 100; }
+
+  /* → { ok, montants:[€…], centimes:[…], premier, suivant, ecart, erreur }
+     total, premier en euros ; premier vide / null = parts égales. */
+  function repartir(total, nombre, premier) {
+    var T = cents(total);
+    var n = Math.floor(Number(nombre) || 0);
+    if (!(T > 0)) return { ok: false, erreur: 'Montant total invalide.' };
+    if (n < 2) return { ok: false, erreur: 'Il faut au moins 2 prélèvements.' };
+    var libre = premier === null || premier === undefined || premier === '' || isNaN(Number(premier));
+    var P = libre ? 0 : cents(premier);
+    if (!libre && !(P > 0)) return { ok: false, erreur: 'Le 1er prélèvement doit être supérieur à 0 €.' };
+    if (!libre && P >= T) return { ok: false, erreur: 'Le 1er prélèvement doit être inférieur au total.' };
+    var reste = libre ? T : T - P;
+    var parts = libre ? n : n - 1;
+    var s = Math.floor(reste / parts);
+    if (!(s > 0)) return { ok: false, erreur: 'Montant trop faible pour ' + n + ' prélèvements.' };
+    var ecart = reste - s * parts;
+    var p1 = libre ? s + ecart : P + ecart;
+    var c = [p1];
+    for (var i = 1; i < n; i++) c.push(s);
+    return {
+      ok: true, centimes: c, montants: c.map(eur), premier: eur(p1), suivant: eur(s),
+      ecart: eur(ecart), premierSaisi: !libre, total: eur(T), nombre: n,
+    };
+  }
+
+  /* 'AAAA-MM-JJ' + n mois → 'AAAA-MM-JJ' (même quantième, borné au mois). */
+  function ajouterMois(ymd, k) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    if (!m) return '';
+    var y = +m[1], mo = +m[2] - 1 + k, d = +m[3];
+    y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12;
+    var fin = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    var dd = Math.min(d, fin);
+    return y + '-' + (mo < 9 ? '0' : '') + (mo + 1) + '-' + (dd < 10 ? '0' : '') + dd;
+  }
+  function dates(debut, n) {
+    var out = [];
+    for (var k = 0; k < n; k++) out.push(ajouterMois(debut, k));
+    return out;
+  }
+
+  /* Échéancier d'un document payments → répartition, ou null si ce n'est
+     pas un paiement fractionné. Le 1er prélèvement saisi est
+     `firstInstallmentAmount` (absent = parts égales). */
+  function duPaiement(p) {
+    if (!p || p.type !== 'installments' || !(Number(p.installmentsCount) > 1)) return null;
+    var f = p.firstInstallmentAmount;
+    return repartir(p.totalAmount, p.installmentsCount, f === undefined || f === null ? '' : f);
+  }
+
+  return { cents: cents, eur: eur, repartir: repartir, ajouterMois: ajouterMois, dates: dates, duPaiement: duPaiement };
 }));
 
 }};

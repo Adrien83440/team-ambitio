@@ -95,7 +95,12 @@ function offreDe(lead, sig) {
 
 function montantDe(pay) {
   const n = Number(pay.installmentsCount) || 1;
-  if (pay.type === 'installments' && n > 1) return n + ' × ' + euros(pay.installmentAmount);
+  if (pay.type === 'installments' && n > 1) {
+    /* 1er prélèvement différent des suivants (échéancier, 01/12/2026). */
+    const f = pay.firstInstallmentAmount;
+    if (f != null && Math.abs(Number(f) - Number(pay.installmentAmount)) >= 0.01) return '1er ' + euros(f) + ' puis ' + (n - 1) + ' × ' + euros(pay.installmentAmount);
+    return n + ' × ' + euros(pay.installmentAmount);
+  }
   return 'PIF ' + euros(pay.totalAmount);
 }
 

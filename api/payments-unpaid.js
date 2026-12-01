@@ -91,6 +91,7 @@ async function listUnpaid() {
       paidAmount: paid,
       dueAmount: Math.max(0, Math.round((total - paid) * 100) / 100),
       installmentAmount: Number(p.installmentAmount) || 0,
+      firstInstallmentAmount: p.firstInstallmentAmount != null ? Number(p.firstInstallmentAmount) : null,
       paidCount: Number(p.paidCount) || 0,
       installmentsCount: Number(p.installmentsCount) || 1,
       behind: behind,

@@ -376,6 +376,18 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `api/invoice-*.js`, `api/subscription-generate-invoice.js`,
   helpers `api/_billing-*.js` — **admin uniquement**
 - **Paiements** : `payments.html`, `api/gocardless-*.js`
+- **Paiement fractionné = échéancier GoCardless (« Instalment »), 1er prélèvement libre (01/12/2026, demande d'Adrien)** : un paiement
+  fractionné est UN paiement global découpé, jamais un abonnement. `api/gocardless-payment.js` crée `POST /instalment_schedules/create_with_dates`
+  (un montant, une date, un libellé « Échéance k/N — … » par prélèvement, repris sur la facture), `gcInstalmentScheduleId` sur le paiement,
+  `echeances` [{n, date, amount}]. Règle UNIQUE `echeancier-core.js` (navigateur ↔ serveur, `window.Echeancier`) : centimes, total exact,
+  1er prélèvement saisi (`firstInstallmentAmount`, même unité que le total : TTC, ou sans TVA pour un client exonéré), les suivants à parts
+  égales (`installmentAmount`), centimes d'écart sur le 1er ; dates mensuelles même quantième (bornées au mois), 1re ≥ préavis SEPA du mandat.
+  `payments.html` : champ « 1er prélèvement », aperçu HT / TTC, modifiable tant que rien n'est déclenché (`premierModifiable`, trace
+  `firstInstallmentHistory`). Les événements GoCardless d'un échéancier (et ses prélèvements : un événement « payments » ne porte QUE
+  l'identifiant du prélèvement) sont traités par le webhook VERCEL (`api/_echeancierGc.js`, avant webhook_inbox) : état
+  (`gcScheduleStatus`, completed / cancelled ; creation_failed → retour en « mandat actif » sans échéancier, `gcScheduleFailure`),
+  paidCount / paidAmount / paymentsHistory (une fois par prélèvement), lastPaymentFailure. La Cloud Function n'est pas modifiée (elle fait
+  toujours une facture par prélèvement encaissé). Anciens paiements fractionnés en abonnement : inchangés jusqu'à leur fin.
 - **Télécharger un contrat signé (30/11/2026)** : bouton « 📥 PDF » de `sales-signatures.html` (`downloadSignedPdf`) → vrai
   fichier (Blob), jamais un lien `data:` (non téléchargé par tous les navigateurs). Ordre : PDF déjà sur la demande, sinon
   `GET /api/signature-pdf?id=` (binaire, lecture seule, droits = `sigAudienceOk` des règles : contrat `audience: 'admin'`

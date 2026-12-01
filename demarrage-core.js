@@ -88,7 +88,7 @@
   function premierRejet(paiements) {
     var liste = paiements || [];
     if (liste.some(function (p) { return p && (Number(p.paidCount) > 0 || Number(p.paidAmount) > 0); })) return false;
-    var partis = liste.filter(function (p) { return p && (p.gcPaymentId || p.gcSubscriptionId); })
+    var partis = liste.filter(function (p) { return p && (p.gcPaymentId || p.gcSubscriptionId || p.gcInstalmentScheduleId); })
       .sort(function (a, b) { return msDe(b.createdAt) - msDe(a.createdAt); });
     var d = partis[0];
     if (!d) return false;

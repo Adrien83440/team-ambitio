@@ -410,7 +410,7 @@ function renderDetail() {
   d.payments.forEach(function (p) {
     var bad = p.status === 'failed' || p.status === 'mandate_failed';
     h += '<div class="pay"><div class="pay-t"><span>' + esc(p.description || 'Plan de paiement') + '</span><span class="chip' + (bad ? ' red' : (p.status === 'completed' ? ' grn' : '')) + '">' + esc(PAY_TXT[p.status] || p.status) + '</span></div>';
-    h += '<div class="pay-s">' + eur(p.paidAmount) + ' / ' + eur(p.totalAmount) + (p.installmentsCount > 1 ? ' · ' + p.paidCount + '/' + p.installmentsCount + ' échéances de ' + eur(p.installmentAmount) : '') + '</div>';
+    h += '<div class="pay-s">' + eur(p.paidAmount) + ' / ' + eur(p.totalAmount) + (p.installmentsCount > 1 ? ' · ' + p.paidCount + '/' + p.installmentsCount + ' échéances de ' + eur(p.installmentAmount) + (p.firstInstallmentAmount != null && Math.abs(p.firstInstallmentAmount - p.installmentAmount) >= 0.01 ? ' (1re : ' + eur(p.firstInstallmentAmount) + ')' : '') : '') + '</div>';
     if (p.lastPaymentFailure) h += '<div class="fail">⚠️ Dernier rejet : ' + esc(p.lastPaymentFailure.action || '') + ' le ' + dFr(p.lastPaymentFailure.at) + '</div>';
     if (p.recouvrement && p.recouvrement.status) h += '<div class="pay-s">⚖️ Recouvrement : ' + esc(p.recouvrement.status) + '</div>';
     h += '</div>';
