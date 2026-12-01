@@ -810,6 +810,13 @@ function makeClientSnapshot(c) {
   };
 }
 
+/* Client exonéré de TVA française (autoliquidation UE, hors UE, ou « Hors
+   TVA » sur sa fiche) : ses nouvelles lignes partent à 0 %. La validation
+   refuse une facture manuelle avec TVA pour un tel client. */
+function clientExonere() {
+  return !!(invoiceState.clientSnapshot && invoiceState.clientSnapshot.vatExempt);
+}
+
 function showClientSelected(c) {
   const box = document.getElementById('clientSelectedBox');
   const name = c.clientType === 'company' ? (c.companyName || '—') : ((c.contactFirstName || '') + ' ' + (c.contactLastName || '')).trim() || '—';
@@ -974,7 +981,7 @@ function onProductSelect(sel) {
       lines[idx].unit = prod.baseUnit || 'forfait';
     }
     lines[idx].unitPriceHt = variant.priceHt || 0;
-    lines[idx].vatRate = variant.vatRate != null ? variant.vatRate : 20;
+    lines[idx].vatRate = clientExonere() ? 0 : (variant.vatRate != null ? variant.vatRate : 20);
   }
   invoiceState.lines = lines;
   markDirty();
@@ -1037,7 +1044,7 @@ function addLine() {
     unit: 'forfait',
     qty: 1,
     unitPriceHt: 0,
-    vatRate: billingConfig.vatRate != null ? billingConfig.vatRate : 20,
+    vatRate: clientExonere() ? 0 : (billingConfig.vatRate != null ? billingConfig.vatRate : 20),
     discountPct: 0
   });
   invoiceState.lines = lines;

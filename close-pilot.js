@@ -136,16 +136,30 @@
     return Promise.resolve(H.save(leadId, patch)).catch(function (e) { H.toast('❌ Enregistrement impossible : ' + ((e && e.message) || 'erreur')); });
   }
 
-  function deal(cp) {
+  /* Société du contrat signé exonérée de TVA française (01/12/2026, choix
+     d'Adrien) : autre pays de l'UE avec n° de TVA (autoliquidation) ou hors
+     UE (art. 259-1). Elle est prélevée du prix HT, sans TVA. Règle unique :
+     vat-regime-core.js (window.VatRegime) ; absente → comme avant (TTC). */
+  function sansTva(leadId) {
+    var sig = leadId ? lastSig(leadId) : null;
+    if (!sig || sig.status !== 'signed' || !sig.company || !window.VatRegime) return null;
+    var r = window.VatRegime.regimeSociete(sig.company);
+    return r.exonere ? r : null;
+  }
+  function deal(cp, leadId) {
     var c = cp.choix || {}, P = pricing()[c.offre];
     if (!P || !c.paiement) return null;
     var pc = c.paiement === 'pif' ? P.pif : P.mensualise;
     var n = c.paiement === 'pif' ? 1 : (Number(c.nmens) || 0);
-    var ttc = Math.round(pc.contracte * (1 + TVA) * 100) / 100;
+    var ex = sansTva(leadId);
+    var ttc = ex ? pc.contracte : Math.round(pc.contracte * (1 + TVA) * 100) / 100;
     var encaisse = c.encaisse != null && c.encaisse !== '' ? Number(c.encaisse) : (c.paiement === 'pif' ? pc.contracte : (n ? Math.round(pc.contracte / n) : 0));
     return { offre: c.offre, label: c.offre === 'Elite' ? 'Élite Phénix' : 'Business Phénix', code: offreCode(c.offre, c.paiement), paiement: c.paiement, n: n, ht: pc.contracte, ttc: ttc,
-      mensTTC: n > 1 ? Math.round(ttc / n * 100) / 100 : ttc, encaisse: encaisse, booking: c.booking };
+      mensTTC: n > 1 ? Math.round(ttc / n * 100) / 100 : ttc, encaisse: encaisse, booking: c.booking,
+      horsTva: ex ? ex.court : '' };
   }
+  /* Libellé du montant prélevé : « TTC », ou « sans TVA (Autoliquidation UE) ». */
+  function tt(d) { return d && d.horsTva ? ' sans TVA (' + d.horsTva + ')' : ' TTC'; }
   function lastSig(leadId) {
     var list = (H.sigs(leadId) || []).filter(function (r) { return r.status !== 'cancelled'; });
     var signed = list.filter(function (r) { return r.status === 'signed'; });
@@ -199,7 +213,7 @@
 
   /* ═══ Les étapes ═══════════════════════════════════════════════════ */
   function steps(leadId) {
-    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp);
+    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp, leadId);
     var elite = !d || d.offre === 'Elite';
     var sig = lastSig(leadId), pay = lastPay(leadId);
     var dd = differe(leadId);
@@ -418,7 +432,7 @@
 
   /* ═══ Les cartes ═══════════════════════════════════════════════════ */
   function card(k, leadId) {
-    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp);
+    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp, leadId);
     if (k === 'deal') return cardDeal(l, cp, d);
     if (k === 'contrat') return cardContrat(leadId, l, cp, d);
     if (k === 'paiement') return cardPaiement(leadId, l, cp, d);
@@ -455,9 +469,9 @@
     if (d && d.booking && (d.paiement === 'pif' || d.n) && H.demarrage && DC()) h += blocDemarrage(ui.leadId);
     if (d && (d.paiement === 'pif' || d.n)) {
       h += '<div class="cp-lb">Encaissé à la signature (HT)</div><input class="cp-in" type="number" min="0" step="50" data-cp-in="encaisse" value="' + esc(c.encaisse != null && c.encaisse !== '' ? c.encaisse : d.encaisse) + '">';
-      h += '<div class="cp-box g">Contrat : <b>' + euro(d.ht) + ' HT</b> (' + euro(d.ttc) + ' TTC)'
-        + (d.paiement === 'pif' ? ' · prélevé en une fois : <b>' + euro(d.ttc) + ' TTC</b>' : ' · GoCardless : <b>' + d.n + ' × ' + euro(d.mensTTC) + ' TTC</b>')
-        + '<br>Encaissé déclaré : <b>' + euro(d.encaisse) + ' HT</b> — ce montant est en HT, GoCardless est en TTC.</div>';
+      h += '<div class="cp-box g">Contrat : <b>' + euro(d.ht) + ' HT</b>' + (d.horsTva ? ' — client exonéré de TVA française (' + esc(d.horsTva) + ')' : ' (' + euro(d.ttc) + ' TTC)')
+        + (d.paiement === 'pif' ? ' · prélevé en une fois : <b>' + euro(d.ttc) + tt(d) + '</b>' : ' · GoCardless : <b>' + d.n + ' × ' + euro(d.mensTTC) + tt(d) + '</b>')
+        + '<br>Encaissé déclaré : <b>' + euro(d.encaisse) + ' HT</b>' + (d.horsTva ? '.' : ' — ce montant est en HT, GoCardless est en TTC.') + '</div>';
     }
     return h;
   }
@@ -508,13 +522,13 @@
     if (dd) h += '<div class="cp-box y">⏳ Démarrage le ' + esc(DC().fr(dd.date)) + ', mais le paiement ne se décale pas : le premier prélèvement se déclenche aujourd\'hui.</div>';
     if (dd && p && DC().prelevementDecale(p)) h += '<div class="cp-box r">⛔ Ce paiement est programmé pour plus tard : interdit en démarrage différé. Le premier prélèvement doit partir aujourd\'hui.</div>';
     if (!p) {
-      if (d) h += '<div class="cp-box">Se pré-remplit avec <b>' + euro(d.ttc) + ' TTC</b>' + (d.n > 1 ? ' en <b>' + d.n + ' × ' + euro(d.mensTTC) + '</b>' : ' en une fois') + '. Vérifie et crée.</div>';
+      if (d) h += '<div class="cp-box">Se pré-remplit avec <b>' + euro(d.ttc) + tt(d) + '</b>' + (d.n > 1 ? ' en <b>' + d.n + ' × ' + euro(d.mensTTC) + '</b>' : ' en une fois') + '. Vérifie et crée.</div>';
       h += '<div style="margin-top:14px"><button class="cp-btn pri big" data-cp="mod" data-m="pay"' + (sig && sig.status === 'signed' ? '' : ' disabled') + '>💳 Créer le paiement</button></div>';
       return h;
     }
     var ok = p.status === 'active' || p.status === 'completed';
-    h += '<div class="cp-box ' + (ok ? 'g' : '') + '">' + esc(PAY_LBL[p.status] || p.status) + '<br><span style="color:#8d93a8">' + euro(p.totalAmount) + ' TTC · ' + (p.type === 'installments' ? p.installmentsCount + ' mensualités' : 'intégral') + '</span></div>';
-    if (d && Math.abs(Number(p.totalAmount) - d.ttc) > 0.01) h += '<div class="cp-box r">⚠️ Montant ' + euro(p.totalAmount) + ' — le deal prévoit <b>' + euro(d.ttc) + ' TTC</b>.</div>';
+    h += '<div class="cp-box ' + (ok ? 'g' : '') + '">' + esc(PAY_LBL[p.status] || p.status) + '<br><span style="color:#8d93a8">' + euro(p.totalAmount) + tt(d) + ' · ' + (p.type === 'installments' ? p.installmentsCount + ' mensualités' : 'intégral') + '</span></div>';
+    if (d && Math.abs(Number(p.totalAmount) - d.ttc) > 0.01) h += '<div class="cp-box r">⚠️ Montant ' + euro(p.totalAmount) + ' — le deal prévoit <b>' + euro(d.ttc) + tt(d) + '</b>.</div>';
     if (d && d.n > 1 && Number(p.installmentsCount) !== d.n) h += '<div class="cp-box r">⚠️ ' + p.installmentsCount + ' mensualités — le deal prévoit <b>' + d.n + '</b>.</div>';
     h += '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="cp-btn pri" data-cp="mod" data-m="pay">💳 Ouvrir les paiements</button>';
     if (!ok && !dd) h += '<button class="cp-btn" data-cp="payLater">' + (cp.payLater ? '✓ Le client finira plus tard' : 'Le client finira son IBAN plus tard →') + '</button>';
@@ -567,7 +581,7 @@
   }
 
   function waMessages(leadId, l, cp) {
-    var d = deal(cp), b = rdvBooking(leadId, d ? d.offre : 'Elite');
+    var d = deal(cp, leadId), b = rdvBooking(leadId, d ? d.offre : 'Elite');
     var coach = (cp.coach && cp.coach.nom) || (l.coachAssigne && l.coachAssigne.nom) || '[Prénom Coach]';
     var avec = b && b.personName ? (/emily/i.test(b.personName) ? 'Emily' : (/adrien/i.test(b.personName) ? 'Adrien' : b.personName)) : '[Adrien/Emily]';
     var date = b ? (b.date || '').split('-').reverse().join('/') : '[date]', heure = b ? (b.time || '[heure]') : '[heure]';
@@ -649,7 +663,7 @@
       + 'Setting SB/NB : ' + (d && d.booking === 'sb' ? 'SB' : 'NB' + (setter ? ' ' + setter : '')) + '\n'
       + (differe(leadId) ? 'Démarrage différé : ' + DC().fr(differe(leadId).date) + '\n' : '')
       + 'Moyen de paiement : prélèvement\n'
-      + 'CA Contracté : ' + (d ? Math.round(d.ttc) : '') + ' TTC\n'
+      + 'CA Contracté : ' + (d ? Math.round(d.ttc) : '') + (d && d.horsTva ? ' HT (sans TVA, ' + d.horsTva + ')' : ' TTC') + '\n'
       + 'Total collecté aujourd\'hui : ' + (d ? Math.round(d.encaisse) : '') + ' HT';
   }
   function cardBravo(leadId, l, cp, d) {
@@ -676,7 +690,7 @@
 
   /* ═══ Actions ══════════════════════════════════════════════════════ */
   function moduleParams(kind, leadId) {
-    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp);
+    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp, leadId);
     var dd = differe(leadId);
     if (kind === 'sig') return { sn: l.nom || '', se: l.email || '', sp: l.telephone || '', formule: d ? d.paiement : '', nmens: d && d.n > 1 ? d.n : '', date_demarrage: dd ? dd.date : '' };
     if (kind === 'pay') return d ? { montant: d.ttc, ptype: d.paiement === 'pif' ? 'full' : 'installments', nmens: d.n > 1 ? d.n : '', maxmens: d.offre === 'Business' && bpV2() ? pricing().Business.mensualise.maxX : '', desc: 'Programme ' + d.label } : {};
@@ -745,7 +759,7 @@
   }
   function record(leadId) {
     if (ui.busy) return;
-    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp);
+    var l = H.lead(leadId) || {}, cp = cpOf(leadId), d = deal(cp, leadId);
     if (!d) return;
     var elite = d.offre === 'Elite';
     var coachSlug = ui.coachSlug || (cp.coach && cp.coach.slug) || '', coachNom = ui.coachNom || (cp.coach && cp.coach.nom) || '';
@@ -797,6 +811,6 @@
       render();
     },
     isOpen: function () { return !!ui.leadId; },
-    steps: steps, annonce: function (leadId) { var l = H.lead(leadId) || {}, cp = cpOf(leadId); return annonce(leadId, l, cp, deal(cp)); }
+    steps: steps, annonce: function (leadId) { var l = H.lead(leadId) || {}, cp = cpOf(leadId); return annonce(leadId, l, cp, deal(cp, leadId)); }
   };
 })();
