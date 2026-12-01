@@ -388,6 +388,20 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   (`gcScheduleStatus`, completed / cancelled ; creation_failed → retour en « mandat actif » sans échéancier, `gcScheduleFailure`),
   paidCount / paidAmount / paymentsHistory (une fois par prélèvement), lastPaymentFailure. La Cloud Function n'est pas modifiée (elle fait
   toujours une facture par prélèvement encaissé). Anciens paiements fractionnés en abonnement : inchangés jusqu'à leur fin.
+- **Départ d'un membre : TOUT passe au destinataire (01/12/2026, demande d'Adrien après le départ de Claire)** : « Archiver &
+  transférer » (Admin → Utilisateurs) appelle `api/member-transfer.js` (aperçu à blanc, puis exécution ; « 🔁 Terminer le transfert »
+  sur un compte déjà archivé, rien n'est transféré deux fois). Avant, seuls les leads bougeaient : les RDV restaient sur la fiche agenda
+  du parti. Transférés : RDV à venir de ses fiches agenda (`booking_config` reliées à son uid) → fiche du destinataire (`firebaseUid`,
+  non `supersededBy`), MODIFIÉS SUR PLACE (jamais annulation + nouveau RDV comme l'outil coach `booking-transfer.js` : setter,
+  canal, commissions, chiffres, parcours RDV et lien `/m/` intacts) — même compte Google → `events.move` (même Meet, aucun e-mail),
+  sinon nouvel événement chez le destinataire (invitation au prospect) et ancien retiré sans e-mail (`meetLinkAvantTransfert`) ;
+  trace `bookings.transfertMembre`. Agenda du destinataire contrôlé (jour bloqué, férié, hors horaires, RDV + tampons, agendas Google
+  surveillés) : conflit → transféré QUAND MÊME, `aReplanifier` + `aReplanifierMotif`, et le closer est prévenu (cloche
+  `transfert_rdv_conflit` + e-mail depuis strategie@ + SMS du 09 ; mobile lu sur sa fiche agenda `phone`, sinon fiche équipe /
+  compte). Aussi : leads `assignedTo` toutes étapes SAUF clients gagnés, relances IA actives, paiements en cours, liens setter
+  `_types`, `_config/lead_routing`, consultations de sa fiche agenda (ajoutées au destinataire ; sa fiche vidée, `typesAvantArchivage`,
+  jamais supprimée). Jamais touchés : `setterSlug`, commissions, closeData, RDV passés. Trace `audit_log` `member_transfer`. Accès
+  temporaire de l'agent : clé Vercel `MEMBER_TRANSFER_KEY` (`?key=&from=&to=[&apply=1]`), à retirer après usage.
 - **Télécharger un contrat signé (30/11/2026)** : bouton « 📥 PDF » de `sales-signatures.html` (`downloadSignedPdf`) → vrai
   fichier (Blob), jamais un lien `data:` (non téléchargé par tous les navigateurs). Ordre : PDF déjà sur la demande, sinon
   `GET /api/signature-pdf?id=` (binaire, lecture seule, droits = `sigAudienceOk` des règles : contrat `audience: 'admin'`

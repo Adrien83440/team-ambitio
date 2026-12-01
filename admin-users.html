@@ -1724,7 +1724,7 @@ function openEditModal(u){
     var aFrom=u.archivedFromSlug||'?', aTo=u.archivedToSlug||'?', aCount=(u.archiveTransferCount==null?'?':u.archiveTransferCount);
     var aDate='';
     if(u.archivedAt && u.archivedAt.toDate){try{aDate=u.archivedAt.toDate().toLocaleDateString('fr-FR');}catch(_){}}
-    h+='<div class="arch-banner" style="margin-top:14px"><b>🗄 Compte archivé</b>'+(aDate?' le '+aDate:'')+'.<br>Slug équipe <b>'+esc(aFrom)+'</b> → leads transférés vers <b>'+esc(aTo)+'</b> ('+aCount+' leads).</div>';
+    h+='<div class="arch-banner" style="margin-top:14px"><b>🗄 Compte archivé</b>'+(aDate?' le '+aDate:'')+'.<br>Slug équipe <b>'+esc(aFrom)+'</b> → transféré vers <b>'+esc(aTo)+'</b> ('+aCount+' leads'+(u.archiveTransferRdv!=null?', '+u.archiveTransferRdv+' RDV':'')+'). Si des RDV sont restés à son nom, « 🔁 Terminer le transfert » les passe à '+esc(aTo)+'.</div>';
   }
 
   // Accès Paiements
@@ -1915,6 +1915,7 @@ function openEditModal(u){
   h+='<button class="bb bb-o" id="eResetPwd">🔑 Gérer le mot de passe</button>';
   if(!isMe && status!=='archived')h+='<button class="bb bb-warn" id="eArchive">🗄 Archiver & transférer</button>';
   if(!isMe && status==='archived')h+='<button class="bb bb-o" id="eReactivate">♻ Réactiver</button>';
+  if(!isMe && status==='archived' && u.archivedFromSlug)h+='<button class="bb bb-warn" id="eArchFinish">🔁 Terminer le transfert</button>';
   if(!isMe)h+='<button class="bb bb-r" id="eDelete">🗑 Supprimer</button>';
   h+='</div>';
 
@@ -1963,6 +1964,8 @@ function openEditModal(u){
   if(delBtn)delBtn.addEventListener('click',function(){handleDelete(u.uid,u.displayName||u.email);});
   var archBtn=document.getElementById('eArchive');
   if(archBtn)archBtn.addEventListener('click',function(){openArchiveModal(u);});
+  var finBtn=document.getElementById('eArchFinish');
+  if(finBtn)finBtn.addEventListener('click',function(){openArchiveModal(u,true);});
   var reBtn=document.getElementById('eReactivate');
   if(reBtn)reBtn.addEventListener('click',function(){handleReactivate(u);});
 }
@@ -2579,11 +2582,12 @@ async function handleDelete(uid,name){
 // dans le modal d'archivage (auto-matché par nom).
 //
 // Archiver = 3 actions liées :
-//  1. Transférer leads.assignedTo (fromSlug → toSlug) — writeBatch chunks 450
+//  1. Transfert complet côté serveur (api/member-transfer.js, 01/12/2026) :
+//     RDV à venir, leads, relances IA, paiements, liens setter, répartition,
+//     consultations de l'agenda — aperçu à blanc d'abord
 //  2. _meta/team_members.members[fromSlug].active = false
 //  3. users/{authUid}.status = 'archived' + métadonnées + audit_log
 
-const ARCHIVE_CLOSED_STAGES = CLOSED_STAGES; // alias local
 
 // Lit _meta/team_members et retourne {raw, members:[{slug,...}], wasArray}
 async function loadTeamMembersDoc(){
@@ -2647,26 +2651,30 @@ function autoMatchSlug(user, members){
   return '';
 }
 
-// Compte les leads assignés à un slug, séparant pipeline-actifs vs clos
-async function scanLeadsForSlug(slug){
-  if(!slug) return {active:0, closed:0, total:0};
-  const q = query(collection(db,'leads'), where('assignedTo','==',slug));
-  const snap = await getDocs(q);
-  let active=0, closed=0;
-  snap.forEach(d=>{
-    const stage = (d.data()||{}).stage || '';
-    if(ARCHIVE_CLOSED_STAGES.indexOf(stage)>=0) closed++;
-    else active++;
+// Aperçu / exécution du transfert complet : api/member-transfer.js (serveur).
+// RDV à venir (contrôle de l'agenda du destinataire, alertes cloche + e-mail
+// + SMS en cas de conflit), leads (sauf clients gagnés), relances IA,
+// paiements en cours, liens setter, répartition, consultations de l'agenda.
+async function memberTransferApi(payload){
+  const token = await auth.currentUser.getIdToken();
+  const resp = await fetch('/api/member-transfer', {
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+    body: JSON.stringify(payload)
   });
-  return {active:active, closed:closed, total:active+closed};
+  const data = await resp.json().catch(function(){ return {}; });
+  if(!resp.ok) throw new Error(data.error || ('HTTP '+resp.status));
+  return data;
 }
 
-let _archState = null; // {user, tmDoc, fromSlug, scan}
+let _archState = null; // {user, tmDoc, fromSlug, toSlug, plan, planKey, error, reprise}
 
-async function openArchiveModal(u){
+// reprise = compte déjà archivé : on termine le transfert (ce qui reste chez
+// le membre parti), sans toucher au statut du compte.
+async function openArchiveModal(u, reprise){
   if(u.uid===currentUid){toast('⚠️ Tu ne peux pas archiver ton propre compte');return;}
   closeModal();
-  openModal('🗄 Archiver — '+(u.displayName||u.email));
+  openModal((reprise?'🔁 Terminer le transfert — ':'🗄 Archiver — ')+(u.displayName||u.email));
   document.getElementById('moBody').innerHTML='<div class="u-empty">Chargement des membres équipe…</div>';
 
   let tmDoc;
@@ -2681,190 +2689,221 @@ async function openArchiveModal(u){
     return;
   }
 
-  const guess = autoMatchSlug(u, tmDoc.members);
-  _archState = {user:u, tmDoc:tmDoc, fromSlug:guess, scan:null};
+  const byUid = tmDoc.members.filter(function(m){ return m.firebaseUid && m.firebaseUid===u.uid; })[0];
+  const guess = reprise ? (u.archivedFromSlug||'') : ((byUid && byUid.slug) || autoMatchSlug(u, tmDoc.members));
+  _archState = {user:u, tmDoc:tmDoc, fromSlug:guess, toSlug:(reprise ? (u.archivedToSlug||'') : ''), plan:null, planKey:'', error:null, reprise:!!reprise};
 
   renderArchiveModal();
-  if(guess) refreshArchiveScan();
+  refreshArchivePlan();
+}
+
+function archPlanHtml(p){
+  let h = '';
+  // RDV
+  h += '<div class="arch-scan"><div class="arch-scan-h">📅 RDV à venir — '+p.rdv.length+'</div>';
+  if(!p.rdv.length){
+    h += '<div style="color:rgba(255,255,255,.35);font-size:12px;padding:6px 0">Aucun RDV à venir sur la fiche agenda'+(p.de.fiches.length?' ('+esc(p.de.fiches.join(', '))+')':'')+'.</div>';
+  }
+  p.rdv.forEach(function(r){
+    const d = String(r.date||'').split('-').reverse().join('/');
+    h += '<div class="arch-scan-row" style="align-items:flex-start"><span class="lbl"><b>'+esc(d)+' · '+esc(r.heure||'')+'</b> — '+esc(r.prospect)+'<br><span style="font-size:11px;color:rgba(255,255,255,.45)">'+esc(r.type)+' · agenda : '+esc(r.agenda)+'</span>';
+    if(!r.libre) h += '<br><span style="font-size:11px;color:#fbbf24">⚠️ Ne colle pas dans l\'agenda de '+esc(p.vers.nom)+' : '+esc(r.conflit)+(r.detail&&r.detail.length?' ('+esc(r.detail.join(' ; '))+')':'')+'. Transféré quand même, marqué « à replanifier », '+esc(p.vers.nom)+' est prévenu (cloche + e-mail + SMS).</span>';
+    if(r.agendaIllisible) h += '<br><span style="font-size:11px;color:#f87171">Agenda Google illisible : '+esc(r.agendaIllisible.join(' ; '))+'</span>';
+    h += '</span><span class="val" style="color:'+(r.libre?'#34d399':'#fbbf24')+'">'+(r.libre?'✅ libre':'⚠️ conflit')+'</span></div>';
+  });
+  if(p.rdv.some(function(r){return !r.libre;})){
+    h += '<div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:8px">Alertes vers '+esc(p.vers.nom)+' : SMS '+(p.vers.sms?'au <b>'+esc(p.vers.sms)+'</b>':'<b style="color:#f87171">aucun numéro trouvé</b> (fiche agenda → Téléphone)')+' · e-mail '+(p.vers.email?esc(p.vers.email):'<b style="color:#f87171">absent</b>')+' · cloche Team.</div>';
+  }
+  h += '</div>';
+  // Le reste
+  h += '<div class="arch-scan"><div class="arch-scan-h">📦 Le reste</div>';
+  const etapes = Object.keys(p.leadsParEtape||{}).sort().map(function(k){ return k+' '+p.leadsParEtape[k]; }).join(' · ');
+  h += '<div class="arch-scan-row"><span class="lbl">Fiches leads'+(etapes?'<br><span style="font-size:11px;color:rgba(255,255,255,.4)">'+esc(etapes)+'</span>':'')+'</span><span class="val'+(p.leads?'':' zero')+'">'+p.leads+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Clients gagnés (gardent leur closer historique, non transférés)</span><span class="val zero">'+p.leadsGagnesGardes+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Relances IA actives</span><span class="val'+(p.relancesIA?'':' zero')+'">'+p.relancesIA+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Paiements en cours (brouillon, mandat)</span><span class="val'+(p.paiementsEnCours?'':' zero')+'">'+p.paiementsEnCours+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Liens setter de l\'agenda'+(p.liensSetter.length?'<br><span style="font-size:11px;color:rgba(255,255,255,.4)">'+esc(p.liensSetter.join(' · '))+'</span>':'')+'</span><span class="val'+(p.liensSetter.length?'':' zero')+'">'+p.liensSetter.length+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Répartition automatique des leads</span><span class="val'+(p.repartition.length?'':' zero')+'">'+(p.repartition.length?esc(p.repartition.join(', ')):'0')+'</span></div>';
+  h += '<div class="arch-scan-row"><span class="lbl">Consultations de sa fiche agenda (ses liens de réservation passent à '+esc(p.vers.nom)+')'+(p.consultations.ajouteesAuDestinataire.length?'<br><span style="font-size:11px;color:rgba(255,255,255,.4)">ajoutées : '+esc(p.consultations.ajouteesAuDestinataire.join(' · '))+'</span>':'')+'</span><span class="val'+(p.consultations.reprises?'':' zero')+'">'+p.consultations.reprises+'</span></div>';
+  h += '</div>';
+  if(p.avertissements && p.avertissements.length){
+    h += '<div class="arch-warn">⚠️ '+p.avertissements.map(esc).join('<br>⚠️ ')+'</div>';
+  }
+  return h;
 }
 
 function renderArchiveModal(){
   const st = _archState; if(!st) return;
   const u = st.user;
   const members = st.tmDoc.members;
-  const activeMembers = members.filter(m=>m.active!==false && m.slug!==st.fromSlug);
+  const activeMembers = members.filter(function(m){ return m.active!==false && m.departed!==true && m.slug!==st.fromSlug; });
 
   let h = '';
   h += '<div class="arch-banner">';
-  h += 'Tu vas archiver <b>'+esc(u.displayName||u.email)+'</b>. Le compte Firebase Auth ne sera <b>pas supprimé</b> (tu peux le réactiver). Les leads attribués au membre équipe correspondant seront transférés vers le destinataire choisi. Les données historiques (EOD, commissions, setting/closing) restent intactes au nom de la personne archivée.';
-  h += '</div>';
-
-  // 1. Slug source
-  h += '<div class="mf"><label>Membre équipe correspondant (source)</label>';
-  h += '<select class="bs" id="archFrom" style="width:100%">';
-  h += '<option value="">— Sélectionner —</option>';
-  members.forEach(m=>{
-    const lab = (m.displayName||m.shortName||m.slug)+(m.active===false?' 🔒 (déjà inactif)':'');
-    h += '<option value="'+esc(m.slug)+'"'+(m.slug===st.fromSlug?' selected':'')+'>'+esc(lab)+'</option>';
-  });
-  h += '</select>';
-  h += '<div style="font-size:10px;color:rgba(255,255,255,.4);margin-top:4px">Auto-matché par nom. Corrige si nécessaire.</div></div>';
-
-  // 2. Scan compteurs
-  h += '<div class="arch-scan" id="archScanBox"><div class="arch-scan-h">📊 Leads attribués</div>';
-  if(!st.fromSlug){
-    h += '<div style="color:rgba(255,255,255,.3);font-size:12px;text-align:center;padding:10px">Sélectionne un membre source pour scanner</div>';
-  }else if(!st.scan){
-    h += '<div style="color:rgba(255,255,255,.4);font-size:12px;text-align:center;padding:10px">⏳ Scan en cours…</div>';
+  if(st.reprise){
+    h += 'Compte déjà archivé. Tout ce qui est <b>encore</b> au nom de ce membre passe au destinataire (RDV à venir compris). Rien n\'est transféré deux fois.';
   }else{
-    const s = st.scan;
-    h += '<div class="arch-scan-row"><span class="lbl">🟢 Leads en pipeline actif</span><span class="val'+(s.active?'':' zero')+'">'+s.active+'</span></div>';
-    h += '<div class="arch-scan-row"><span class="lbl">⚫ Leads en stages clos (gagné/perdu/poubelle)</span><span class="val'+(s.closed?'':' zero')+'">'+s.closed+'</span></div>';
-    h += '<div class="arch-scan-row"><span class="lbl"><b>Total</b></span><span class="val">'+s.total+'</span></div>';
+    h += 'Tu vas archiver <b>'+esc(u.displayName||u.email)+'</b> : on ne travaille plus avec cette personne, <b>tout</b> ce qu\'elle porte passe au destinataire, RDV à venir compris. Le compte Firebase Auth n\'est pas supprimé (réactivable). L\'historique (commissions, setter des RDV et des fiches, EOD, closes) reste au nom de la personne archivée.';
   }
   h += '</div>';
 
-  // 3. Destinataire
-  h += '<div class="mf"><label>Transférer les leads vers</label>';
-  h += '<select class="bs" id="archTo" style="width:100%">';
-  h += '<option value="">— Sélectionner un destinataire —</option>';
-  activeMembers.forEach(m=>{
-    h += '<option value="'+esc(m.slug)+'">'+esc(m.displayName||m.shortName||m.slug)+'</option>';
+  h += '<div class="mf"><label>Membre équipe correspondant (source)</label>';
+  h += '<select class="bs" id="archFrom" style="width:100%"'+(st.reprise?' disabled':'')+'>';
+  h += '<option value="">— Sélectionner —</option>';
+  members.forEach(function(m){
+    const lab = (m.displayName||m.shortName||m.slug)+(m.active===false?' 🔒 (déjà inactif)':'');
+    h += '<option value="'+esc(m.slug)+'"'+(m.slug===st.fromSlug?' selected':'')+'>'+esc(lab)+'</option>';
   });
   h += '</select></div>';
 
-  // 4. Toggle inclure clos
-  h += '<div class="mf" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(15,23,42,.4);border-radius:10px;border:1px solid rgba(255,255,255,.05)">';
-  h += '<input type="checkbox" id="archInclClosed" style="width:16px;height:16px;cursor:pointer"/>';
-  h += '<label for="archInclClosed" style="margin:0;cursor:pointer;font-size:12px;color:#cbd5e1">Inclure aussi les leads en stages clos (par défaut : non)</label>';
+  h += '<div class="mf"><label>Tout transférer vers</label>';
+  h += '<select class="bs" id="archTo" style="width:100%">';
+  h += '<option value="">— Sélectionner un destinataire —</option>';
+  activeMembers.forEach(function(m){
+    h += '<option value="'+esc(m.slug)+'"'+(m.slug===st.toSlug?' selected':'')+'>'+esc(m.displayName||m.shortName||m.slug)+'</option>';
+  });
+  h += '</select></div>';
+
+  h += '<div id="archPlanBox">';
+  if(!st.fromSlug || !st.toSlug){
+    h += '<div class="arch-scan" style="color:rgba(255,255,255,.35);font-size:12px;text-align:center">Choisis la source et le destinataire pour voir tout ce qui va être transféré.</div>';
+  }else if(st.error){
+    h += '<div class="arch-warn">❌ '+esc(st.error)+'</div>';
+  }else if(!st.plan){
+    h += '<div class="arch-scan" style="color:rgba(255,255,255,.45);font-size:12px;text-align:center">⏳ Aperçu en cours (lecture des RDV et de l\'agenda du destinataire)…</div>';
+  }else{
+    h += archPlanHtml(st.plan);
+  }
   h += '</div>';
 
-  // 5. Note bookings
-  h += '<div class="arch-warn" style="background:rgba(96,165,250,.07);border-color:rgba(96,165,250,.2);color:#93c5fd"><b>ℹ Bookings non transférés.</b> Les RDV (collection <code>bookings</code>) sont liés aux experts définis dans <code>booking_config</code>, indépendamment des comptes utilisateurs. Si la personne archivée était aussi un expert booking, va dans <b>Booking → Experts</b> pour transférer manuellement les RDV.</div>';
-
-  // 6. Confirmation
   const confirmName = u.displayName || u.email || '?';
-  h += '<div class="mf" style="margin-top:14px"><label>Pour confirmer, tape <b style="color:#fbbf24">'+esc(confirmName)+'</b></label>';
-  h += '<input class="bi arch-confirm-input" id="archConfirm" placeholder="'+esc(confirmName)+'" autocomplete="off"/></div>';
+  if(!st.reprise){
+    h += '<div class="mf" style="margin-top:14px"><label>Pour confirmer, tape <b style="color:#fbbf24">'+esc(confirmName)+'</b></label>';
+    h += '<input class="bi arch-confirm-input" id="archConfirm" placeholder="'+esc(confirmName)+'" autocomplete="off"/></div>';
+  }
 
-  // 7. Boutons
   h += '<div style="display:flex;gap:10px;margin-top:18px">';
   h += '<button class="bb bb-o" id="archCancel">Annuler</button>';
-  h += '<button class="bb bb-warn" id="archGo" style="flex:1" disabled>🗄 Archiver et transférer</button>';
+  h += '<button class="bb bb-warn" id="archGo" style="flex:1" disabled>'+(st.reprise?'🔁 Transférer ce qui reste':'🗄 Archiver et tout transférer')+'</button>';
   h += '</div>';
 
   document.getElementById('moBody').innerHTML = h;
 
   document.getElementById('archFrom').addEventListener('change', function(){
-    _archState.fromSlug = this.value;
-    _archState.scan = null;
-    renderArchiveModal();
-    if(this.value) refreshArchiveScan();
+    _archState.fromSlug = this.value; _archState.plan = null; _archState.error = null;
+    renderArchiveModal(); refreshArchivePlan();
+  });
+  document.getElementById('archTo').addEventListener('change', function(){
+    _archState.toSlug = this.value; _archState.plan = null; _archState.error = null;
+    renderArchiveModal(); refreshArchivePlan();
   });
   document.getElementById('archCancel').addEventListener('click', closeModal);
   const goBtn = document.getElementById('archGo');
   const confirmInput = document.getElementById('archConfirm');
   function refreshGoState(){
-    const ok = _archState.fromSlug
-      && document.getElementById('archTo').value
-      && _archState.scan
-      && _normName(confirmInput.value) === _normName(confirmName);
+    const ok = _archState.fromSlug && _archState.toSlug && _archState.plan
+      && (_archState.reprise || (confirmInput && _normName(confirmInput.value) === _normName(confirmName)));
     goBtn.disabled = !ok;
   }
-  confirmInput.addEventListener('input', refreshGoState);
-  document.getElementById('archTo').addEventListener('change', refreshGoState);
-  goBtn.addEventListener('click', function(){
-    handleArchive(
-      _archState.user,
-      _archState.fromSlug,
-      document.getElementById('archTo').value,
-      document.getElementById('archInclClosed').checked
-    );
-  });
+  if(confirmInput) confirmInput.addEventListener('input', refreshGoState);
+  refreshGoState();
+  goBtn.addEventListener('click', function(){ handleArchive(_archState.user, _archState.fromSlug, _archState.toSlug, _archState.reprise); });
 }
 
-async function refreshArchiveScan(){
-  const slug = _archState.fromSlug;
+async function refreshArchivePlan(){
+  const st = _archState; if(!st || !st.fromSlug || !st.toSlug) return;
+  const key = st.fromSlug+'>'+st.toSlug;
+  st.planKey = key;
   try{
-    const scan = await scanLeadsForSlug(slug);
-    if(_archState && _archState.fromSlug===slug){
-      _archState.scan = scan;
-      renderArchiveModal();
-    }
+    const data = await memberTransferApi({ fromSlug: st.fromSlug, toSlug: st.toSlug, fromUid: st.user.uid, apply: false });
+    if(_archState && _archState.planKey===key){ _archState.plan = data.plan; renderArchiveModal(); }
   }catch(e){
-    console.error('[archive scan]',e);
-    toast('❌ Scan leads : '+e.message);
+    console.error('[archive plan]',e);
+    if(_archState && _archState.planKey===key){ _archState.error = 'Aperçu impossible : '+e.message; renderArchiveModal(); }
   }
 }
 
-async function handleArchive(u, fromSlug, toSlug, includeClosed){
+function archRapportTexte(r){
+  const ok = r.rdv.filter(function(x){return x.ok;});
+  const conf = ok.filter(function(x){return x.conflit;});
+  const ko = r.rdv.filter(function(x){return !x.ok;});
+  let t = ok.length+' RDV transféré'+(ok.length>1?'s':'');
+  if(conf.length) t += ' (dont '+conf.length+' à replanifier, closer prévenu)';
+  t += ' · '+r.leads+' lead'+(r.leads>1?'s':'');
+  if(r.relances) t += ' · '+r.relances+' relance(s) IA';
+  if(r.paiements) t += ' · '+r.paiements+' paiement(s)';
+  if(ko.length) t += ' · ⚠️ '+ko.length+' RDV non transféré(s)';
+  return t;
+}
+
+async function handleArchive(u, fromSlug, toSlug, reprise){
   if(!fromSlug || !toSlug || fromSlug===toSlug){toast('⚠️ Source et destinataire invalides');return;}
   const goBtn = document.getElementById('archGo');
-  goBtn.disabled = true; goBtn.textContent = '⏳ Archivage en cours…';
+  goBtn.disabled = true; goBtn.textContent = '⏳ Transfert en cours (RDV, agenda, leads)…';
   try{
-    // 1. Récupérer tous les leads source
-    const leadsSnap = await getDocs(query(collection(db,'leads'), where('assignedTo','==',fromSlug)));
-    const targets = [];
-    leadsSnap.forEach(d=>{
-      const stage = (d.data()||{}).stage || '';
-      if(!includeClosed && ARCHIVE_CLOSED_STAGES.indexOf(stage)>=0) return;
-      targets.push(d.id);
-    });
+    // 1. Transfert complet côté serveur (RDV, leads, relances, paiements…)
+    const data = await memberTransferApi({ fromSlug: fromSlug, toSlug: toSlug, fromUid: u.uid, apply: true });
+    const r = data.rapport || {rdv:[],leads:0,erreurs:[]};
+    const alertesKo = (r.alertes||[]).filter(function(a){ return !(a.sms&&a.sms.ok) || !(a.email&&a.email.ok); });
+    if(alertesKo.length) console.warn('[member-transfer] alertes incomplètes', alertesKo);
+    if((r.erreurs||[]).length || r.rdv.some(function(x){return !x.ok;})) console.warn('[member-transfer] rapport', r);
 
-    // 2. Batch update par chunks de 450
-    const CHUNK = 450;
-    for(let i=0;i<targets.length;i+=CHUNK){
-      const batch = writeBatch(db);
-      const slice = targets.slice(i,i+CHUNK);
-      slice.forEach(id=>{
-        batch.update(doc(db,'leads',id), {
-          assignedTo: toSlug,
-          archivedFromSlug: fromSlug,
-          updatedAt: serverTimestamp()
-        });
+    if(!reprise){
+      // 2. Désactiver le member dans _meta/team_members
+      await writeTeamMembersDoc(_archState.tmDoc, function(members){
+        members.forEach(function(m){ if(m.slug===fromSlug){ m.active = false; m.departed = true; m.archivedAt = new Date().toISOString(); m.archivedToSlug = toSlug; }});
       });
-      await batch.commit();
+      // 3. Marquer le user comme archivé
+      await updateDoc(doc(db,'users',u.uid), {
+        status: 'archived',
+        archivedAt: serverTimestamp(),
+        archivedBy: currentUid,
+        archivedFromSlug: fromSlug,
+        archivedToSlug: toSlug,
+        archiveTransferCount: r.leads,
+        archiveTransferRdv: r.rdv.filter(function(x){return x.ok;}).length,
+        archiveIncludedClosed: true
+      });
+    }else{
+      await updateDoc(doc(db,'users',u.uid), {
+        archiveTransferCount: (u.archiveTransferCount||0) + r.leads,
+        archiveTransferRdv: (u.archiveTransferRdv||0) + r.rdv.filter(function(x){return x.ok;}).length,
+        archiveCompletedAt: serverTimestamp()
+      });
     }
 
-    // 3. Désactiver le member dans _meta/team_members
-    await writeTeamMembersDoc(_archState.tmDoc, function(members){
-      members.forEach(m=>{ if(m.slug===fromSlug){ m.active = false; m.archivedAt = new Date().toISOString(); }});
-    });
-
-    // 4. Marquer le user comme archivé
-    await updateDoc(doc(db,'users',u.uid), {
-      status: 'archived',
-      archivedAt: serverTimestamp(),
-      archivedBy: currentUid,
-      archivedFromSlug: fromSlug,
-      archivedToSlug: toSlug,
-      archiveTransferCount: targets.length,
-      archiveIncludedClosed: !!includeClosed
-    });
-
-    // 5. Audit log
+    // 4. Audit log (le détail du transfert est déjà dans audit_log 'member_transfer')
     try{
       await addDoc(collection(db,'audit_log'), {
-        action: 'archive_user',
+        action: reprise ? 'archive_user_completion' : 'archive_user',
         targetUid: u.uid,
         targetName: u.displayName || u.email || '',
         byUid: currentUid,
         at: serverTimestamp(),
         fromSlug: fromSlug,
         toSlug: toSlug,
-        transferCount: targets.length,
-        includeClosed: !!includeClosed
+        transferCount: r.leads,
+        rdvCount: r.rdv.filter(function(x){return x.ok;}).length,
+        includeClosed: true
       });
     }catch(e){console.warn('[audit_log] write failed (non bloquant):',e.message);}
 
-    toast('✅ Archivé — '+targets.length+' lead'+(targets.length>1?'s':'')+' transféré'+(targets.length>1?'s':''));
+    const texte = archRapportTexte(r);
+    toast('✅ '+(reprise?'Transfert terminé':'Archivé')+' — '+texte);
+    if(r.rdv.some(function(x){return !x.ok;}) || (r.erreurs||[]).length || alertesKo.length){
+      alert('Transfert fait avec des points à vérifier :\n\n'
+        + r.rdv.filter(function(x){return !x.ok;}).map(function(x){return '• RDV '+x.date+' '+x.heure+' : '+(x.erreur||'?');}).join('\n')
+        + ((r.erreurs||[]).length ? '\n'+r.erreurs.map(function(e){return '• '+e;}).join('\n') : '')
+        + (alertesKo.length ? '\n• Alerte(s) SMS / e-mail non parties pour '+alertesKo.length+' RDV (la cloche Team, elle, est partie) — prévenir le closer de vive voix.' : '')
+        + '\n\nTu peux relancer « Terminer le transfert » sur ce compte : rien n\'est transféré deux fois.');
+    }
     _archState = null;
     closeModal();
     await loadUsers();
   }catch(e){
     console.error('[handleArchive]',e);
     toast('❌ '+e.message);
-    if(goBtn){ goBtn.disabled = false; goBtn.textContent = '🗄 Archiver et transférer'; }
+    if(goBtn){ goBtn.disabled = false; goBtn.textContent = reprise?'🔁 Transférer ce qui reste':'🗄 Archiver et tout transférer'; }
   }
 }
 
