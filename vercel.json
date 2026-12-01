@@ -196,6 +196,9 @@
     "api/meta-capi-cron.js": {
       "maxDuration": 120
     },
+    "api/member-transfer.js": {
+      "maxDuration": 120
+    },
     "api/ads-quality-share.js": {
       "maxDuration": 60
     }
