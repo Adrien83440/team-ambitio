@@ -215,57 +215,67 @@ async function emailAgenda(personId) {
 /* ═══ Disponibilité du destinataire ════════════════════════════════════ */
 
 // Plages occupées Google d'une journée, tous agendas surveillés du
-// destinataire, sauf `exclure` (l'agenda où l'événement du RDV se trouve
-// encore, quand les deux fiches partagent le même compte Google : sinon le
-// RDV se verrait lui-même comme un conflit).
-async function occupeGoogle(fiche, ds, exclure) {
-  const busy = [];
-  const items = [];
+// destinataire. On lit les ÉVÉNEMENTS (pas le free/busy en bloc) pour écarter
+// ceux qui sont des RDV Alteore (`ignorer` = leurs calendarEventId) : les RDV
+// du destinataire sont contrôlés un par un à part, et ceux du membre parti
+// vivent souvent sur le même agenda partagé (strategie@) — sinon chaque RDV
+// transféré se verrait lui-même comme un conflit. Événements « disponible »
+// (transparent), annulés ou refusés par le titulaire : ignorés.
+async function occupeGoogle(fiche, ds, ignorer) {
+  const plages = [];
+  const vus = {};
+  const sources = [];
   const client = await R.getAuthClientForPerson(fiche.id);
   if (client) {
-    const cals = [{ id: 'primary' }];
+    const cals = ['primary'];
     (fiche.calendarList || []).forEach(function (c) {
-      if (c && c.checkConflicts !== false && c.id && c.id !== 'primary') cals.push({ id: c.id });
+      if (c && c.checkConflicts !== false && c.id && cals.indexOf(c.id) < 0) cals.push(c.id);
     });
-    items.push({ client: client, calendars: cals.filter(function (c) { return c.id !== exclure; }), label: 'principal' });
+    sources.push({ client: client, calendars: cals, label: 'principal' });
   }
   for (const ec of (fiche.extraConnections || [])) {
     if (!ec || !ec.id) continue;
     try {
       const c2 = await R.getAuthClientForPerson(fiche.id, 'calendar_extra_tokens', fiche.id + '__' + ec.id);
       if (!c2) continue;
-      let cals = (ec.calendars || []).filter(function (c) { return c && c.checkConflicts !== false; }).map(function (c) { return { id: c.id }; });
-      if (!cals.length) cals = [{ id: 'primary' }];
-      items.push({ client: c2, calendars: cals, label: ec.email || ec.id });
+      let cals = (ec.calendars || []).filter(function (c) { return c && c.checkConflicts !== false; }).map(function (c) { return c.id; });
+      if (!cals.length) cals = ['primary'];
+      sources.push({ client: c2, calendars: cals, label: ec.email || ec.id });
     } catch (e) { console.warn('[member-transfer] agenda secondaire', ec.id, e.message); }
   }
   const erreurs = [];
-  for (const it of items) {
-    if (!it.calendars.length) continue;
-    try {
-      const cal = google.calendar({ version: 'v3', auth: it.client });
-      const resp = await cal.freebusy.query({
-        requestBody: {
-          timeMin: new Date(Dispo.addDays(ds, -1) + 'T12:00:00Z').toISOString(),
-          timeMax: new Date(Dispo.addDays(ds, 1) + 'T12:00:00Z').toISOString(),
-          timeZone: 'Europe/Paris',
-          items: it.calendars,
-        },
-      });
-      const cs = resp.data.calendars || {};
-      Object.keys(cs).forEach(function (id) { ((cs[id] && cs[id].busy) || []).forEach(function (b) { busy.push(b); }); });
-    } catch (e) {
-      erreurs.push(it.label + ' : ' + e.message);
+  const timeMin = new Date(Dispo.addDays(ds, -1) + 'T12:00:00Z').toISOString();
+  const timeMax = new Date(Dispo.addDays(ds, 1) + 'T12:00:00Z').toISOString();
+  for (const src of sources) {
+    const cal = google.calendar({ version: 'v3', auth: src.client });
+    for (const calId of src.calendars) {
+      try {
+        const r = await cal.events.list({ calendarId: calId, timeMin: timeMin, timeMax: timeMax, singleEvents: true, maxResults: 250 });
+        (r.data.items || []).forEach(function (ev) {
+          if (!ev || vus[ev.id]) return;
+          vus[ev.id] = 1;
+          if (ev.status === 'cancelled' || ev.transparency === 'transparent') return;
+          if (ignorer[ev.id]) return;
+          if (ev.id && String(ev.id).indexOf('_') > 0 && ignorer[String(ev.id).split('_')[0]]) return;
+          const moi = (ev.attendees || []).find(function (a) { return a && a.self; });
+          if (moi && moi.responseStatus === 'declined') return;
+          const st = ev.start && (ev.start.dateTime || (ev.start.date ? ev.start.date + 'T00:00:00+01:00' : null));
+          const en = ev.end && (ev.end.dateTime || (ev.end.date ? ev.end.date + 'T00:00:00+01:00' : null));
+          if (st && en) plages.push({ start: st, end: en, titre: ev.summary || '' });
+        });
+      } catch (e) {
+        erreurs.push(src.label + ' / ' + calId + ' : ' + e.message);
+      }
     }
   }
-  return { plages: (R.busyByDate(busy)[ds] || []), erreurs: erreurs };
+  const parJour = R.busyByDate(plages)[ds] || [];
+  return { plages: parJour, erreurs: erreurs };
 }
 
 async function verifierDispo(ctx, b) {
   const ds = b.date;
   const fiche = ctx.cible;
   const type = ctx.types[b.type] || null;
-  const params = R.slotParamsOf(type, fiche);
   const dur = dureeDe(b, type);
   const debut = Dispo.timeToMin(b.time || '00:00');
   const fin = debut + dur;
@@ -284,17 +294,18 @@ async function verifierDispo(ctx, b) {
 
   const rdvJour = ctx.rdvCible.filter(function (x) { return x.date === ds && x.id !== b.id; });
   rdvJour.forEach(function (x) {
-    const s = Dispo.timeToMin(x.time || '00:00') - params.bufBefore;
-    const e = Dispo.timeToMin(x.time || '00:00') + dureeDe(x, ctx.types[x.type]) + params.bufAfter;
+    // Chevauchement réel, sans les tampons de confort : deux RDV qui
+    // s'enchaînent restent tenables pour un transfert.
+    const s = Dispo.timeToMin(x.time || '00:00');
+    const e = s + dureeDe(x, ctx.types[x.type]);
     if (debut < e && fin > s) {
       if (motifs.indexOf('rdv') < 0) motifs.push('rdv');
       detail.push('RDV ' + (x.time || '') + ' (' + (ctx.parCle ? nomCourt(x) : nomProspect(x)) + ')');
     }
   });
 
-  const cle = ds + '|' + (ctx.exclure || '');
-  if (!ctx.cacheBusy[cle]) ctx.cacheBusy[cle] = await occupeGoogle(fiche, ds, ctx.exclure);
-  const g = ctx.cacheBusy[cle];
+  if (!ctx.cacheBusy[ds]) ctx.cacheBusy[ds] = await occupeGoogle(fiche, ds, ctx.idsAlteore);
+  const g = ctx.cacheBusy[ds];
   g.plages.forEach(function (r) {
     if (debut < r.end && fin > r.start) {
       if (motifs.indexOf('agenda_google') < 0) motifs.push('agenda_google');
@@ -344,8 +355,10 @@ async function deplacerEvenement(ctx, b) {
   const cal = google.calendar({ version: 'v3', auth: client });
   const depuis = b.calendarIdUsed || 'primary';
   const vers = ctx.calCible;
+  // « primary » et l'adresse du compte désignent le même agenda : rien à déplacer.
+  const norm = function (id) { return id === 'primary' ? (ctx.emailCible || 'primary') : lower(id); };
   let ev;
-  if (depuis !== vers) {
+  if (norm(depuis) !== norm(vers)) {
     const r = await cal.events.move({ calendarId: depuis, eventId: b.calendarEventId, destination: vers, sendUpdates: 'none' });
     ev = r.data || {};
   } else {
@@ -529,24 +542,28 @@ async function construire(params) {
     const qc = await db.collection('bookings').where('personId', '==', cible.id).get();
     qc.forEach(function (d) { const x = d.data() || {}; if (x.status !== 'cancelled' && aVenir(x)) ctx.rdvCible.push(Object.assign({ id: d.id }, x)); });
     const emailCible = await emailAgenda(cible.id);
+    ctx.emailCible = emailCible;
+    const aTraiter = [];
     for (const f of sources) {
       const emailSource = await emailAgenda(f.id);
       const memeCompte = !!(emailCible && emailSource && emailCible === emailSource);
       const qs = await db.collection('bookings').where('personId', '==', f.id).get();
-      const liste = [];
       qs.forEach(function (d) {
         const x = d.data() || {};
         if (x.status !== 'confirmed' && x.status !== 'pending') return;
         if (x.transferredTo || !aVenir(x)) return;
-        liste.push(Object.assign({ id: d.id }, x));
+        aTraiter.push({ b: Object.assign({ id: d.id }, x), source: f, memeCompte: memeCompte });
       });
-      liste.sort(function (a, b) { return String(a.date + a.time).localeCompare(String(b.date + b.time)); });
-      for (const b of liste) {
-        ctx.exclure = memeCompte ? (b.calendarIdUsed || 'primary') : null;
-        const dispo = await verifierDispo(ctx, b);
-        const mode = (b.calendarEventId && memeCompte) ? 'deplace' : 'recree';
-        rdv.push({ b: b, source: f, dispo: dispo, mode: mode });
-      }
+    }
+    aTraiter.sort(function (a, b) { return String(a.b.date + a.b.time).localeCompare(String(b.b.date + b.b.time)); });
+    // Événements Google qui sont des RDV Alteore : jamais comptés comme
+    // indisponibilité Google (voir occupeGoogle).
+    ctx.idsAlteore = {};
+    ctx.rdvCible.concat(aTraiter.map(function (t) { return t.b; })).forEach(function (x) { if (x.calendarEventId) ctx.idsAlteore[x.calendarEventId] = 1; });
+    for (const t of aTraiter) {
+      const dispo = await verifierDispo(ctx, t.b);
+      const mode = (t.b.calendarEventId && t.memeCompte) ? 'deplace' : 'recree';
+      rdv.push({ b: t.b, source: t.source, dispo: dispo, mode: mode });
     }
   }
 
