@@ -1514,7 +1514,10 @@
       nActive++;
       con += revHT(p, p.totalAmount);
       if (ph <= 0) {
-        var due1 = p.type === 'installments' ? (Number(p.installmentAmount) || 0) : (Number(p.totalAmount) || 0);
+        /* 1er prélèvement : il peut différer des suivants (échéancier, 01/12/2026). */
+        var due1 = p.type === 'installments'
+          ? (p.firstInstallmentAmount != null ? Number(p.firstInstallmentAmount) || 0 : Number(p.installmentAmount) || 0)
+          : (Number(p.totalAmount) || 0);
         pending += revHT(p, due1);
       }
     });

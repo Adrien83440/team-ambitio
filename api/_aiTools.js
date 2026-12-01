@@ -772,7 +772,9 @@ const TOOLS = [
         if (!motifs.length && !rec) return;
         const restTTC = Math.max(0, (Number(p.totalAmount) || 0) - (Number(p.paidAmount) || 0));
         const restHT = FC.revHT(p, restTTC);
-        const enRetard = retard > 0 && Number(p.installmentAmount) > 0 ? retard * Number(p.installmentAmount) : null;
+        /* Le 1er prélèvement peut différer des suivants (échéancier, 01/12/2026). */
+        const premierDiff = p.firstInstallmentAmount != null && !(Number(p.paidCount) > 0) ? Number(p.firstInstallmentAmount) - Number(p.installmentAmount) : 0;
+        const enRetard = retard > 0 && Number(p.installmentAmount) > 0 ? retard * Number(p.installmentAmount) + premierDiff : null;
         dueTTC += restTTC; dueHT += restHT; if (enRetard) retardTTC += enRetard;
         out.push({ client: p.leadName, statut: p.status, motifs: motifs, resteDuTTC: arrondi(restTTC), resteDuHT: arrondi(restHT),
           echeancesEnRetard: retard || 0, montantEnRetardTTC: arrondi(enRetard),

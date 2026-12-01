@@ -214,7 +214,7 @@ module.exports = async (req, res) => {
          quand le prélèvement unique est déjà parti : on ne fait jamais
          reculer un paiement déclenché, terminé ou annulé (12/10/2026). */
       const cur = existingPays.docs[0].data() || {};
-      if (gcFields.status === 'mandate_active' && (['active', 'completed', 'cancelled'].includes(cur.status) || cur.gcPaymentId)) {
+      if (gcFields.status === 'mandate_active' && (['active', 'completed', 'cancelled'].includes(cur.status) || cur.gcPaymentId || cur.gcInstalmentScheduleId)) {
         gcFields.status = cur.status;
       }
       // Mettre à jour le premier doc et supprimer les doublons

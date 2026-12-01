@@ -3,7 +3,11 @@
 // --------------------------------------------------------------------------
 // Déclenche un paiement GoCardless sur un mandat existant.
 // - Paiement intégral  → POST /payments
-// - Fractionné         → POST /subscriptions
+// - Fractionné         → POST /instalment_schedules/create_with_dates
+//   (01/12/2026, demande d'Adrien : un paiement fractionné est UN paiement
+//   global découpé, l'« Instalment » de GoCardless — plus un abonnement.
+//   Le 1er prélèvement peut différer des suivants : echeancier-core.js.
+//   Les paiements fractionnés déjà lancés en abonnement continuent tels quels.)
 //
 // Body : { paymentId }
 // Auth : Bearer Firebase ID token — admin, flag paymentsTrigger (tout rôle),
@@ -15,6 +19,7 @@ const { requirePaymentsTrigger } = require('./_verifyFirebaseAuth');
 const parseBody = require('./_parseBody');
 const { notifyCloseSms } = require('./_closeSms');
 const { ouvrirSiPaye } = require('./_accesPaiement');
+const Echeancier = require('../echeancier-core.js');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox'
   ? 'https://api-sandbox.gocardless.com'
@@ -58,24 +63,23 @@ module.exports = async (req, res) => {
     if (!pay.gcMandateId) {
       res.status(400).json({ error: 'Aucun mandat actif — le client doit d\'abord renseigner son IBAN' }); return;
     }
-    if (pay.gcPaymentId || pay.gcSubscriptionId) {
+    if (pay.gcPaymentId || pay.gcSubscriptionId || pay.gcInstalmentScheduleId) {
       res.status(400).json({ error: 'Un paiement ou abonnement existe déjà pour ce mandat' }); return;
     }
 
-    const amountCents = Math.round(pay.installmentAmount * 100);
     const description = pay.description || 'Programme Business Phénix';
 
     let gcId, gcType, update;
 
     if (pay.type === 'installments' && pay.installmentsCount > 1) {
-      // Abonnement mensuel
+      // Échéancier GoCardless (Instalment) : un montant et une date par prélèvement.
+      const rep = Echeancier.duPaiement(pay);
+      if (!rep || !rep.ok) { res.status(400).json({ error: (rep && rep.erreur) || 'Échéancier invalide' }); return; }
       let startDate = pay.startDate || new Date().toISOString().slice(0, 10);
 
-      // GoCardless refuse une start_date antérieure à la première date de
-      // prélèvement possible du mandat (préavis SEPA). On lit
-      // next_possible_charge_date et on cale la start_date dessus si la date
-      // voulue est trop tôt, pour éviter le 422
-      // "must be on or after mandate's next_possible_charge_date".
+      // GoCardless refuse une date antérieure à la première date de
+      // prélèvement possible du mandat (préavis SEPA) : on cale le 1er
+      // prélèvement dessus si la date voulue est trop tôt.
       try {
         const mandateResp = await gcRequest('GET', `/mandates/${pay.gcMandateId}`);
         const npcd = mandateResp && mandateResp.mandates && mandateResp.mandates.next_possible_charge_date;
@@ -84,25 +88,32 @@ module.exports = async (req, res) => {
         console.warn('[gocardless-payment] lecture mandat impossible, start_date conservée:', mErr.message);
       }
 
-      const subResp = await gcRequest('POST', '/subscriptions', {
-        subscriptions: {
-          amount: amountCents,
+      const dates = Echeancier.dates(startDate, rep.centimes.length);
+      const n = rep.centimes.length;
+      const instalments = rep.centimes.map(function (c, k) {
+        return { amount: c, charge_date: dates[k], description: ('Échéance ' + (k + 1) + '/' + n + ' — ' + description).slice(0, 140) };
+      });
+      const isResp = await gcRequest('POST', '/instalment_schedules/create_with_dates', {
+        instalment_schedules: {
+          name: description.slice(0, 140),
           currency: 'EUR',
-          interval_unit: 'monthly',
-          interval: 1,
-          count: pay.installmentsCount,
-          start_date: startDate,
-          name: description,
+          total_amount: rep.centimes.reduce(function (a, b) { return a + b; }, 0),
+          instalments: instalments,
+          metadata: { team_payment: String(paymentId).slice(0, 50) },
           links: { mandate: pay.gcMandateId }
         }
       });
-      gcId = subResp.subscriptions.id;
-      gcType = 'subscription';
+      gcId = isResp.instalment_schedules.id;
+      gcType = 'instalment_schedule';
       update = {
-        gcSubscriptionId: gcId,
+        gcInstalmentScheduleId: gcId,
+        gcScheduleStatus: isResp.instalment_schedules.status || 'pending',
         status: 'active',
         paidCount: 0,
         startDate,
+        firstInstallmentAmount: rep.premier,
+        installmentAmount: rep.suivant,
+        echeances: rep.montants.map(function (m, k) { return { n: k + 1, date: dates[k], amount: m }; }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       };
     } else {

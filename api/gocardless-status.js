@@ -87,6 +87,17 @@ module.exports = async (req, res) => {
       };
     }
 
+    // Fetch échéancier (paiement fractionné depuis le 01/12/2026)
+    if (pay.gcInstalmentScheduleId) {
+      const is = await gcGet(`/instalment_schedules/${pay.gcInstalmentScheduleId}`);
+      if (is && is.instalment_schedules) result.schedule = {
+        id: is.instalment_schedules.id,
+        status: is.instalment_schedules.status,
+        totalAmount: (is.instalment_schedules.total_amount || 0) / 100,
+        paymentErrors: is.instalment_schedules.payment_errors || {}
+      };
+    }
+
     // Fetch single payment
     if (pay.gcPaymentId) {
       const pm = await gcGet(`/payments/${pay.gcPaymentId}`);
@@ -132,6 +143,13 @@ module.exports = async (req, res) => {
       if (subStatus === 'finished') updateData.status = 'completed';
       else if (subStatus === 'cancelled') updateData.status = 'cancelled';
       else if (subStatus === 'active') updateData.status = 'active';
+    }
+    if (result.schedule) {
+      const st = result.schedule.status;
+      updateData.gcScheduleStatus = st;
+      if (st === 'completed') updateData.status = 'completed';
+      else if (st === 'cancelled') updateData.status = 'cancelled';
+      else if (st === 'active') updateData.status = 'active';
     }
     await paySnap.ref.update(updateData);
     /* Abonnement devenu actif ici : le close a pu se réaliser à cet instant.

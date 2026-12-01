@@ -132,6 +132,14 @@ const __gc = {
       await __gc.put(id, sb);
       return { status: 201, json: { subscriptions: sb } };
     }
+    /* Échéancier (paiement fractionné, 01/12/2026) : montants et dates tels
+       que demandés ; le bac à sable encaisse la 1re échéance (sandbox-closer.js). */
+    if (method === 'POST' && path === '/instalment_schedules/create_with_dates') {
+      const s = body.instalment_schedules || {}, id = __id('IS00');
+      const is = { kind: 'instalment_schedule', id: id, name: s.name, currency: s.currency, total_amount: s.total_amount, instalments: s.instalments || [], status: 'active', paid: 0, links: s.links || {}, metadata: s.metadata || {}, created_at: new Date().toISOString() };
+      await __gc.put(id, is);
+      return { status: 201, json: { instalment_schedules: is } };
+    }
     return { status: 400, json: { error: { message: 'Endpoint GoCardless non simulé : ' + method + ' ' + path, code: 400 } } };
   },
   /* Le client a validé son IBAN sur la page de mandat. */

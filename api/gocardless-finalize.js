@@ -113,7 +113,7 @@ module.exports = async (req, res) => {
     await db.runTransaction(async (t) => {
       const cur = (await t.get(paySnap.ref)).data() || {};
       const movable = !cur.status || ['draft', 'pending_mandate', 'mandate_failed'].includes(cur.status);
-      if (!movable || cur.gcPaymentId || cur.gcSubscriptionId) delete update.status;
+      if (!movable || cur.gcPaymentId || cur.gcSubscriptionId || cur.gcInstalmentScheduleId) delete update.status;
       else if (update.status !== 'mandate_active' && cur.gcMandateId) delete update.status;
       t.update(paySnap.ref, update);
     });

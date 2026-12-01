@@ -27,6 +27,20 @@
 
 const crypto = require('crypto');
 const { db, admin } = require('./_firebaseAdmin');
+/* Échéanciers GoCardless (paiement fractionné, 01/12/2026) : traités ici,
+   la Cloud Function ne les connaît pas. */
+const echeancierGc = require('./_echeancierGc');
+
+const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox'
+  ? 'https://api-sandbox.gocardless.com'
+  : 'https://api.gocardless.com';
+async function gcGet(path) {
+  const token = process.env.GOCARDLESS_ACCESS_TOKEN;
+  if (!token) return null;
+  const r = await fetch(GC_BASE + path, { headers: { 'Authorization': 'Bearer ' + token, 'GoCardless-Version': '2015-07-06', 'Accept': 'application/json' } });
+  if (!r.ok) return null;
+  return r.json();
+}
 
 // ─── Vercel config : bodyParser DÉSACTIVÉ ────────────────────────────────
 // Nécessaire pour la validation HMAC : on lit nous-mêmes le stream brut.
@@ -136,6 +150,10 @@ const handler = async (req, res) => {
     return;
   }
 
+  // ─── 3 bis. Échéanciers (Instalment) : mis à jour ici, avant webhook_inbox ─
+  // Ne lève jamais (try/catch par événement dans le module).
+  await echeancierGc.traiterEvenements(db, admin, events, gcGet);
+
   // ─── 4. Récupérer la clé API pour webhook_inbox ───────────────────────
   let apiKey = null;
   try {
@@ -158,7 +176,7 @@ const handler = async (req, res) => {
       gcEventType: event.event_type || event.resource_type || null,
       gcAction: event.action || null,
       gcResourceId: event.links ? (
-        event.links.mandate || event.links.payment || event.links.subscription || null
+        event.links.mandate || event.links.payment || event.links.subscription || event.links.instalment_schedule || null
       ) : null,
       gcLinks: event.links || {},
       gcDetails: event.details || {},

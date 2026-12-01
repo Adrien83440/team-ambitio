@@ -344,7 +344,7 @@
   function wipeLead(leadId) {
     var reqIds = {}, payIds = {}, gcIds = {};
     dbList('signature_requests', 'leadId', leadId).forEach(function (r) { reqIds[r.id] = 1; });
-    dbList('payments', 'leadId', leadId).forEach(function (p) { payIds[p.id] = 1; ['gcBillingRequestId', 'gcMandateId', 'gcCustomerId', 'gcPaymentId', 'gcSubscriptionId'].forEach(function (k) { if (p[k]) gcIds[p[k]] = 1; }); });
+    dbList('payments', 'leadId', leadId).forEach(function (p) { payIds[p.id] = 1; ['gcBillingRequestId', 'gcMandateId', 'gcCustomerId', 'gcPaymentId', 'gcSubscriptionId', 'gcInstalmentScheduleId'].forEach(function (k) { if (p[k]) gcIds[p[k]] = 1; }); });
     dbList('_sandbox_gc').forEach(function (g) { if (g.metadata && payIds[g.metadata.paymentId]) gcIds[g.id] = 1; if (g.links && gcIds[g.links.billing_request]) gcIds[g.id] = 1; });
     db().wipe(function (p) {
       var s = p.split('/');
@@ -565,7 +565,7 @@
         add(okDest, 'Lien mandat envoyé au client', okDest ? 'Envoyé par ' + (pay.mandateSentVia === 'sms' ? 'SMS' : 'e-mail') + '.' : 'Envoyé à « ' + (pay.mandateSentVia === 'sms' ? pay.leadPhone : pay.leadEmail) + ' », qui n\'est pas le client : corrige le paiement.');
       }
       add(pay.gcMandateId && /mandate_active|active|completed/.test(pay.status || '') ? true : null, 'Mandat SEPA actif', '');
-      add(pay.gcPaymentId || pay.gcSubscriptionId ? true : null, 'Prélèvement déclenché', pay.status === 'mandate_active' ? 'Clique 🚀 Déclencher le prélèvement.' : '');
+      add(pay.gcPaymentId || pay.gcSubscriptionId || pay.gcInstalmentScheduleId ? true : null, 'Prélèvement déclenché', pay.status === 'mandate_active' ? 'Clique 🚀 Déclencher le prélèvement.' : '');
     }
 
     var c = l.close;

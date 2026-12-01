@@ -633,7 +633,7 @@
           /* Comme onWebhookInbox : jamais de retour en arrière d'un
              prélèvement déjà déclenché (ou d'un paiement annulé). */
           var mUpd = { gcLastSyncAt: new Date(), updatedAt: new Date(), gcCustomerId: g.links.customer, gcMandateId: g.links.mandate_request_mandate, mandateCreatedAt: new Date() };
-          if (!(p.status === 'active' || p.status === 'completed' || p.status === 'cancelled' || p.gcPaymentId || p.gcSubscriptionId)) mUpd.status = 'mandate_active';
+          if (!(p.status === 'active' || p.status === 'completed' || p.status === 'cancelled' || p.gcPaymentId || p.gcSubscriptionId || p.gcInstalmentScheduleId)) mUpd.status = 'mandate_active';
           w.push({ op: 'update', path: 'payments/' + p.id, data: A(mUpd) });
           msgs.push('✅ Webhook GoCardless : mandat actif pour <strong>' + esc(p.leadName) + '</strong>');
         }
@@ -651,6 +651,14 @@
           w.push(paidOut(p3, g.id + '-1', g.amount / 100, g.start_date));
           if (g.count <= 1) w.push({ op: 'update', path: 'payments/' + p3.id, data: { status: 'completed' } });
           msgs.push('💰 1ʳᵉ mensualité reçue — <strong>' + euro(g.amount / 100) + '</strong> (' + esc(p3.leadName) + ') · les suivantes suivront l\'échéancier');
+        }
+      }
+      if (g.kind === 'instalment_schedule' && g.status === 'active' && !g.paid && ready) {
+        var p4 = payBy('gcInstalmentScheduleId', g.id), i1 = (g.instalments || [])[0] || {};
+        w.push({ op: 'set', merge: true, path: '_sandbox_gc/' + g.id, data: { paid: 1, status: (g.instalments || []).length > 1 ? 'active' : 'completed' } });
+        if (p4) {
+          w.push(paidOut(p4, g.id + '-1', (Number(i1.amount) || 0) / 100, i1.charge_date));
+          msgs.push('💰 1ʳᵉ échéance reçue — <strong>' + euro((Number(i1.amount) || 0) / 100) + '</strong> (' + esc(p4.leadName) + ') · les suivantes suivront l\'échéancier');
         }
       }
     });

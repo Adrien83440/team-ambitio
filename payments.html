@@ -8,6 +8,8 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<!-- Paiement fractionné : montants au centime et dates (01/12/2026), règle partagée avec api/gocardless-payment.js -->
+<script src="echeancier-core.js"></script>
 <script>if(!firebase.apps.length){firebase.initializeApp({apiKey:"AIzaSyDo30FASeWnhvx4mYWYungKOu4AMhyJz6o",authDomain:"ambitio-team.firebaseapp.com",projectId:"ambitio-team",storageBucket:"ambitio-team.firebasestorage.app",messagingSenderId:"1079366902268",appId:"1:1079366902268:web:b4ec1691dba54230339279"}); /* Firestore: auto-detect long-polling (corrige les blocages de connexion intermittents sous Safari) */ try { firebase.firestore().settings({ experimentalAutoDetectLongPolling: true }); } catch (e) { if (window.console) console.warn('[firestore] settings non appliques:', e && e.message); }}</script>
 <style>
 /* ═══ MODE EMBARQUÉ (?embed=1) ═══════════════════════════════════════════
@@ -270,6 +272,11 @@ try {
           <div class="pay-label">Date du 1er prélèvement</div>
           <input class="pay-input" id="pmStartDate" type="date"/>
         </div>
+      </div>
+      <!-- 1er prélèvement différent (01/12/2026) : le reste se répartit à parts égales. -->
+      <div class="pay-group">
+        <div class="pay-label">1er prélèvement (€, facultatif — même unité que le total)</div>
+        <input class="pay-input" id="pmFirst" type="number" min="0" step="0.01" placeholder="Vide = mensualités égales" oninput="updatePreview()"/>
       </div>
     </div>
 
@@ -546,7 +553,7 @@ function renderTable() {
     return `<tr onclick="openDetail('${p.id}')">
       <td><div style="font-weight:600">${esc(p.leadName||'—')}</div><div style="font-size:11px;color:var(--muted)">${esc(p.leadEmail||'')}</div></td>
       <td><span style="font-size:12px;color:var(--muted)">${typeLabel}</span></td>
-      <td><span style="font-weight:700">${EURO(p.totalAmount)}</span>${p.type==='installments'?`<div style="font-size:10px;color:var(--muted)">${EURO(p.installmentAmount)}/mois</div>`:''}</td>
+      <td><span style="font-weight:700">${EURO(p.totalAmount)}</span>${p.type==='installments'?`<div style="font-size:10px;color:var(--muted)">${mensLabel(p)}</div>`:''}</td>
       <td style="font-size:12px;color:var(--muted)">${prog}</td>
       <td><span class="pay-badge ${p.status||'draft'}">${STATUS_LABELS[p.status]||p.status||'—'}</span></td>
       <td style="font-size:12px;color:var(--muted)">${esc(closer)}</td>
@@ -650,7 +657,8 @@ function renderDetail(id) {
       <div class="pay-info-grid">
         <div class="pay-info-item"><div class="pay-info-item-l">Type</div><div class="pay-info-item-v">${p.type==='installments'?`📅 Fractionné (${p.installmentsCount} mois)`:'💳 Intégral'}</div></div>
         <div class="pay-info-item"><div class="pay-info-item-l">Montant total</div><div class="pay-info-item-v" style="color:var(--pay-amber)">${EURO(p.totalAmount)} <span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,.15)">${(p.vatType||'ttc').toUpperCase()}</span></div></div>
-        ${p.type==='installments'?`<div class="pay-info-item"><div class="pay-info-item-l">Mensualité</div><div class="pay-info-item-v">${EURO(p.installmentAmount)}/mois</div></div>`:''}
+        ${p.type==='installments'?`<div class="pay-info-item"><div class="pay-info-item-l">Mensualités</div><div class="pay-info-item-v">${mensLabel(p)}</div></div>`:''}
+        ${echeancesHtml(p)}
         <div class="pay-info-item"><div class="pay-info-item-l">Collecté</div><div class="pay-info-item-v" style="color:var(--pay-green)">${EURO(p.paidAmount||0)}</div></div>
         <div class="pay-info-item"><div class="pay-info-item-l">Progression</div><div class="pay-info-item-v">${p.paidCount||0} / ${p.installmentsCount||1} prélèvement${(p.installmentsCount||1)>1?'s':''}</div></div>
         <div class="pay-info-item"><div class="pay-info-item-l">Closeur</div><div class="pay-info-item-v">${esc(p.closerName||p.closerSlug||'—')}</div></div>
@@ -658,6 +666,14 @@ function renderDetail(id) {
         ${p.gcMandateId?`<div class="pay-info-item"><div class="pay-info-item-l">Mandat GC</div><div class="pay-info-item-v" style="font-size:11px;font-family:monospace">${esc(p.gcMandateId)}</div></div>`:''}
         ${p.gcLastSyncAt ? `<div class="pay-info-item" style="grid-column:1/-1"><div class="pay-info-item-l">Dernière synchro GC</div><div class="pay-info-item-v" style="font-size:11px;color:var(--muted)">🔄 ${p.gcLastSyncAt.toDate ? p.gcLastSyncAt.toDate().toLocaleString('fr-FR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—'}</div></div>` : ''}
     </div>
+
+    ${premierModifiable(p) ? `<div class="pay-section"><div class="pay-section-title">1er prélèvement</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Modifiable tant que le prélèvement n'est pas déclenché. Les suivants se recalculent à parts égales ; le total ne change pas.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="pay-input" id="pdFirst" type="number" min="0" step="0.01" style="max-width:160px" value="${p.firstInstallmentAmount != null ? p.firstInstallmentAmount : ''}" placeholder="Vide = égales" oninput="document.getElementById('pdFirstPrev').innerHTML=echeancierHtml(${Number(p.totalAmount)||0}, ${Number(p.installmentsCount)||0}, this.value)"/>
+        <button class="pay-btn pay-btn-primary" onclick="saveFirstInstallment('${id}')">Appliquer</button>
+      </div>
+      <div class="pay-preview" id="pdFirstPrev" style="margin-top:8px">${echeancierHtml(Number(p.totalAmount)||0, Number(p.installmentsCount)||0, p.firstInstallmentAmount != null ? p.firstInstallmentAmount : '')}</div></div>` : ''}
 
     ${linkSection ? `<div class="pay-section"><div class="pay-section-title">Lien mandat</div>${linkSection}</div>` : ''}
 
@@ -679,7 +695,7 @@ let payType = 'full';
 const VAT_TYPE = 'ttc'; // Tous les nouveaux paiements sont en TTC
 
 function openPayModal() { document.getElementById('payModal').classList.add('show'); updatePreview(); }
-function closePayModal() { document.getElementById('payModal').classList.remove('show'); }
+function closePayModal() { document.getElementById('payModal').classList.remove('show'); const f = document.getElementById('pmFirst'); if (f) f.value = ''; }
 document.getElementById('payModal').addEventListener('click', e => { if (e.target === document.getElementById('payModal')) closePayModal(); });
 document.getElementById('btnNewPay').addEventListener('click', openPayModal);
 
@@ -699,9 +715,22 @@ function updatePreview() {
   if (payType === 'full') {
     el.innerHTML = `<strong>${EURO(total)} TTC</strong> prélevé en une seule fois.`;
   } else {
-    const monthly = Math.round((total / count) * 100) / 100;
-    el.innerHTML = `<strong>${count} × ${EURO(monthly)} TTC</strong> = ${EURO(count * monthly)} total TTC${count*monthly !== total ? ' <span style="color:var(--pay-amber)">(arrondi)</span>' : ''}`;
+    el.innerHTML = echeancierHtml(total, count, document.getElementById('pmFirst').value);
   }
+}
+
+/* Aperçu d'un paiement fractionné : 1er prélèvement, puis les suivants
+   (echeancier-core.js), avec l'équivalent HT pour une TVA de 20 %. */
+function echeancierHtml(total, count, premier) {
+  const r = Echeancier.repartir(total, count, premier);
+  if (!r.ok) return `<span style="color:var(--pay-red,#ef4444)">⚠️ ${esc(r.erreur)}</span>`;
+  const ht = v => EURO(Math.round(v / 1.2 * 100) / 100);
+  const ligne = r.premierSaisi || r.premier !== r.suivant
+    ? `<strong>1er prélèvement ${EURO(r.premier)}</strong> puis <strong>${count - 1} × ${EURO(r.suivant)}</strong>`
+    : `<strong>${count} × ${EURO(r.suivant)}</strong>`;
+  return `${ligne} = ${EURO(r.total)} au total`
+    + (r.ecart ? ` <span style="color:var(--pay-amber)">(${EURO(r.ecart)} d'arrondi ajoutés au 1er prélèvement)</span>` : '')
+    + `<div style="font-size:11px;color:var(--muted);margin-top:4px">Équivalent HT (TVA 20 %) : ${r.premier !== r.suivant ? ht(r.premier) + ' puis ' + (count - 1) + ' × ' + ht(r.suivant) : count + ' × ' + ht(r.suivant)} · client exonéré de TVA : les montants ci-dessus sont déjà sans TVA.</div>`;
 }
 
 /* Un contrat signé existe-t-il pour ce client ? Requêtes à un seul champ
@@ -754,6 +783,10 @@ async function createPayment() {
   let leadId = document.getElementById('payModal').dataset.leadId || null;
 
   if (!name || !email || !total) { toast('❌ Nom, email et montant requis', false); return; }
+  if (payType === 'installments') {
+    const rq = Echeancier.repartir(total, count, document.getElementById('pmFirst').value);
+    if (!rq.ok) { toast('❌ ' + rq.erreur, false); return; }
+  }
 
   /* Démarrage différé (30/10/2026) : le démarrage se décale, jamais le
      paiement — règle d'Adrien. Le serveur le contrôle aussi au démarrage. */
@@ -828,7 +861,14 @@ async function createPayment() {
       if (me) { closerName = me.displayName || me.shortName || closerName; closerSlug = me.slug || ''; }
     }
 
-    const monthly = payType === 'installments' ? Math.round((total / count) * 100) / 100 : total;
+    /* Fractionné : répartition au centime (echeancier-core.js) ; le 1er
+       prélèvement peut différer des suivants. */
+    let monthly = total, firstAmt = null;
+    if (payType === 'installments') {
+      const r = Echeancier.repartir(total, count, document.getElementById('pmFirst').value);
+      if (!r.ok) throw new Error(r.erreur);
+      monthly = r.suivant; firstAmt = r.premier;
+    }
     const doc = {
       leadId, leadName: name, leadEmail: email, leadPhone: phone,
       closerId: currentUser.uid, closerName, closerSlug,
@@ -837,6 +877,7 @@ async function createPayment() {
       totalAmount: total,
       installmentsCount: count,
       installmentAmount: monthly,
+      firstInstallmentAmount: firstAmt,
       description: desc || 'Programme Business Phénix',
       // Contrat qui fonde le paiement (14/10/2026) — format Business lisible
       // sans relire signature_requests ; absent sur les paiements antérieurs.
@@ -846,7 +887,7 @@ async function createPayment() {
       formule: bpV2 ? 'bp_v2_6mois' : null,
       status: 'draft',
       gcCustomerId: null, gcBillingRequestId: null, gcBillingRequestFlowUrl: null,
-      gcMandateId: null, gcSubscriptionId: null, gcPaymentId: null,
+      gcMandateId: null, gcSubscriptionId: null, gcPaymentId: null, gcInstalmentScheduleId: null,
       mandateSentAt: null, mandateSentVia: null, mandateCreatedAt: null,
       startDate, paidCount: 0, paidAmount: 0, paymentsHistory: [],
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -862,6 +903,39 @@ async function createPayment() {
   } finally {
     btn.disabled = false; btn.textContent = '✅ Créer le paiement';
   }
+}
+
+/* ══ PAIEMENT FRACTIONNÉ — 1er prélèvement (01/12/2026) ══ */
+function mensLabel(p) {
+  const f = p.firstInstallmentAmount, m = p.installmentAmount;
+  if (f != null && Math.abs(Number(f) - Number(m)) >= 0.01) return `1er ${EURO(f)} puis ${(p.installmentsCount || 1) - 1} × ${EURO(m)}`;
+  return `${EURO(m)}/mois`;
+}
+function echeancesHtml(p) {
+  if (!Array.isArray(p.echeances) || !p.echeances.length) return '';
+  const lignes = p.echeances.map(e => `${String(e.n)}. ${esc(e.date ? e.date.split('-').reverse().join('/') : '')} — ${EURO(e.amount)}`).join('<br>');
+  return `<div class="pay-info-item" style="grid-column:1/-1"><div class="pay-info-item-l">Échéancier GoCardless</div><div class="pay-info-item-v" style="font-size:12px;font-weight:500">${lignes}</div></div>`;
+}
+/* Rien n'est encore parti chez GoCardless : le montant peut changer. */
+function premierModifiable(p) {
+  return p.type === 'installments' && Number(p.installmentsCount) > 1
+    && !p.gcPaymentId && !p.gcSubscriptionId && !p.gcInstalmentScheduleId
+    && ['draft', 'pending_mandate', 'mandate_active', 'mandate_failed'].includes(p.status || 'draft')
+    && (currentRole === 'admin' || p.createdBy === currentUser.uid);
+}
+async function saveFirstInstallment(id) {
+  const p = allPayments.find(x => x.id === id);
+  if (!p || !premierModifiable(p)) { toast('❌ Ce paiement ne peut plus être modifié (prélèvement déclenché)', false); return; }
+  const r = Echeancier.repartir(p.totalAmount, p.installmentsCount, document.getElementById('pdFirst').value);
+  if (!r.ok) { toast('❌ ' + r.erreur, false); return; }
+  try {
+    await db.collection('payments').doc(id).update({
+      firstInstallmentAmount: r.premier, installmentAmount: r.suivant,
+      firstInstallmentHistory: firebase.firestore.FieldValue.arrayUnion({ avant: p.firstInstallmentAmount != null ? p.firstInstallmentAmount : null, apres: r.premier, suivant: r.suivant, par: currentUser.uid, at: new Date().toISOString() }),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    toast('✅ 1er prélèvement : ' + EURO(r.premier) + ', puis ' + (p.installmentsCount - 1) + ' × ' + EURO(r.suivant));
+  } catch (e) { toast('❌ ' + e.message, false); }
 }
 
 /* ══ MANDATE LINK ══ */
