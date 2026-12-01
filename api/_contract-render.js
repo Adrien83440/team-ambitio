@@ -183,9 +183,19 @@ function resolveForSigner(web, prefill) {
   };
 }
 
+/* Société hors de France (client._horsFrance) : le modèle dit « immatriculé(e)
+   sous le numéro SIRET {{siret}} » ou « SIRET : {{siret}} ». {{siret}} vaut
+   alors « NIF B12345678 — Espagne » : on retire le mot « SIRET » devant,
+   sans toucher au texte du modèle en base. Même règle dans sign.html. */
+function sansMotSiret(text, client) {
+  if (!client || !client._horsFrance) return text;
+  return String(text).replace(/\bSIRET\s*(?::\s*)?(\{\{siret\}\})/g, '$1');
+}
+
 /* ── Composition du texte riche ───────────────────────────────────────────── */
 /* Découpe une ligne de texte en « mots » stylés : {t, b, it, ink, blank}. */
 function runs(F, text, ctx, base) {
+  text = sansMotSiret(text, ctx.client);
   const out = [];
   const re = /\*\*([^*]+)\*\*|\{\{([A-Za-z0-9_:]+)\}\}/g;
   let last = 0, m;
@@ -524,4 +534,4 @@ function legacyToGenerated(web, fields) {
   };
 }
 
-module.exports = { composeContract, resolveForSigner, legacyToGenerated, liveBlocks, formatVar, varDef, condOk, CLIENT_KEYS };
+module.exports = { sansMotSiret, composeContract, resolveForSigner, legacyToGenerated, liveBlocks, formatVar, varDef, condOk, CLIENT_KEYS };

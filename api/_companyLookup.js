@@ -16,7 +16,14 @@
 // chiffres au Québec, numéro d'entreprise fédéral à 9 chiffres ailleurs),
 // code postal canadien, numéros de TPS/TVH et de TVQ facultatifs ; le dossier
 // de preuve dit que rien n'a été vérifié au registre.
+//
+// AUTRES PAYS (01/12/2026) — api/_companyForeign.js : Espagne, Belgique,
+// Suisse, Luxembourg… identifiant contrôlé par pays, TVA intracommunautaire
+// vérifiée dans VIES. Les lignes imprimées (registrationLine, taxLine,
+// shortRegistration, countryName) les couvrent ici, en un seul endroit.
 // ============================================================================
+
+const foreign = require('./_companyForeign');
 
 const API_BASE = 'https://recherche-entreprises.api.gouv.fr/search';
 const SOURCE_LABEL = 'Annuaire des entreprises (recherche-entreprises.api.gouv.fr — données SIRENE / RNE)';
@@ -188,6 +195,10 @@ function normalize(entry) {
 function addressLine(a) {
   a = a || {};
   const l1 = [a.line1, a.line2].filter(Boolean).join(', ');
+  /* Autres pays (Espagne…) : « voie, 28001 Madrid, Espagne ». */
+  if (a.countryCode !== undefined && a.country && a.country !== 'France') {
+    return [l1, [a.postalCode, a.city].filter(Boolean).join(' '), a.country].filter(Boolean).join(', ');
+  }
   if (a.country && a.country !== 'France') {
     const l2b = [a.city, a.region ? '(' + a.region + ')' : '', a.postalCode].filter(Boolean).join(' ');
     return [l1, l2b, a.country].filter(Boolean).join(', ');
@@ -280,6 +291,10 @@ function canadaCompany(c, today) {
    entreprises du Québec) » : l'immatriculation telle qu'elle s'imprime. */
 function registrationLine(C) {
   C = C || {};
+  if (foreign.isForeign(C)) {
+    if (C.registryNumber) return C.registryLabel + ' ' + C.registryNumber + ' — ' + C.registryName + ' — ' + C.countryLabel;
+    return C.vatNumber ? 'n° de TVA ' + C.vatNumber + ' (' + C.countryLabel + ')' : '';
+  }
   if (C.country === 'CA') return C.registryNumber ? C.registryLabel + ' ' + C.registryNumber + ' (' + C.registryName + ')' : '';
   const s = String(C.siret || '');
   return s ? 'SIRET ' + (s.length === 14 ? s.slice(0, 3) + ' ' + s.slice(3, 6) + ' ' + s.slice(6, 9) + ' ' + s.slice(9) : s) : '';
@@ -289,8 +304,33 @@ function registrationLine(C) {
    Canada. */
 function taxLine(C) {
   C = C || {};
+  if (foreign.isForeign(C)) return C.vatNumber || '';
   return C.country === 'CA' ? (C.taxNumbers || '') : (C.vatNumber || '');
 }
+
+/* Ce qui remplace le SIRET hors de France, là où un modèle imprime
+   {{siret}} ou un champ « SIRET » : « NEQ 1234567890 », « NIF B12345678 —
+   Espagne ». En France : le SIRET. */
+function shortRegistration(C) {
+  C = C || {};
+  if (foreign.isForeign(C)) {
+    if (C.registryNumber) return C.registryLabel + ' ' + C.registryNumber + ' — ' + C.countryLabel;
+    return C.vatNumber ? 'TVA ' + C.vatNumber + ' — ' + C.countryLabel : '';
+  }
+  if (C.country === 'CA') return C.registryNumber ? C.registryLabel + ' ' + C.registryNumber : '';
+  return C.siret || '';
+}
+
+/* Pays d'établissement, tel qu'il s'imprime. */
+function countryName(C) {
+  C = C || {};
+  if (foreign.isForeign(C)) return C.countryLabel || '';
+  if (C.country === 'CA') return 'Canada';
+  return C.name ? 'France' : '';
+}
+
+/* Société hors de France (Canada compris) : pas de SIRET. */
+function horsFrance(C) { return !!(C && C.country && C.country !== 'FR'); }
 
 /* Recherche brute. Lève une Error portant .status (400/429/502/504). */
 async function searchCompanies(q, perPage) {
@@ -352,4 +392,7 @@ module.exports = {
   legalFormLabel, normalize, addressLine,
   searchCompanies, lookupByIdentifier,
   CA_PROVINCES, caRegistry, caPostal, caTaxNumber, canadaCompany, registrationLine, taxLine,
+  shortRegistration, countryName, horsFrance,
+  PAYS_ETRANGERS: foreign.PAYS, paysPourPage: foreign.paysPourPage, isForeign: foreign.isForeign,
+  foreignCompany: foreign.foreignCompany, foreignCheck: foreign.foreignCheck, viesAddressParts: foreign.viesAddressParts,
 };

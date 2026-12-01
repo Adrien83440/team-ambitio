@@ -7,6 +7,9 @@
 //   content  → contrat + formulaire à remplir           (code SMS validé)
 //   events   → journal des actions du signataire        (code SMS validé)
 //   company  → recherche SIRET / SIREN / raison sociale (code SMS validé)
+//   company-etranger → contrôle d'une société hors de France + VIES
+//                      (code SMS validé ; préremplit nom et adresse si VIES
+//                      les publie)
 //   pdf      → le PDF original du modèle, pour lecture  (code SMS validé)
 //   preview  → le contrat rempli, filigrané « APERÇU »  (code SMS validé)
 //   submit   → validation + PDF signé + dossier de preuve + sceau
@@ -26,6 +29,9 @@
 // 14/10/2026 — signataires hors de France :
 //   · company.country === 'CA' : société canadienne saisie par le signataire
 //     (_companyLookup.canadaCompany), sans annuaire officiel ;
+//   · 01/12/2026 : tout autre pays (Espagne, Belgique, Suisse…) — société
+//     saisie par le signataire, identifiant contrôlé par pays, TVA
+//     intracommunautaire vérifiée dans VIES (_companyForeign.js) ;
 //   · R.otpChannel === 'email' : le code arrive par e-mail (signature-otp) ;
 //     la page et le dossier de preuve le disent ;
 //   · web.roleSignataire === 'prestataire' : contrat où Ambitio est « la
@@ -55,6 +61,8 @@ const CLIENT_EVENTS = {
 const QUALITES = ['Gérant', 'Co-gérant', 'Président', 'Directeur général', 'Directeur général délégué', 'Associé', 'Mandataire habilité', 'Entrepreneur individuel'];
 /* Qualités usuelles d'une entreprise canadienne (Québec compris). */
 const QUALITES_CA = ['Président', 'Administrateur', 'Dirigeant', 'Associé', 'Propriétaire unique', 'Travailleur autonome', 'Mandataire habilité'];
+/* Qualités usuelles hors de France (administrador único, managing director…). */
+const QUALITES_ETR = ['Gérant', 'Administrateur', 'Administrateur unique', 'Président', 'Directeur général', 'Associé', 'Entrepreneur individuel', 'Mandataire habilité'];
 
 const DECLARATIONS = {
   pouvoir: 'Je certifie être habilité(e) à engager la société désignée ci-dessus et signer le présent contrat en son nom.',
@@ -181,15 +189,18 @@ function clientMap(d) {
     entreprise: c.name || '', nom_prenom: (d.rep && d.rep.full) || '', qualite: (d.rep && d.rep.qualite) || '',
     prenom: (d.rep && d.rep.first) || '', nom: (d.rep && d.rep.last) || '',
     siege_social: c.addressLine || company.addressLine(a),
-    /* Société canadienne : pas de SIRET ; un ancien modèle qui imprime
-       {{siret}} affiche alors son immatriculation (« NEQ … »). */
-    siret: c.country === 'CA' ? (c.registryNumber ? c.registryLabel + ' ' + c.registryNumber : '') : (c.siret || ''),
+    /* Société hors de France : pas de SIRET ; un modèle qui imprime
+       {{siret}} affiche alors son immatriculation (« NEQ … », « NIF … —
+       Espagne ») et le mot « SIRET » devant est retiré à la composition
+       (_horsFrance, _contract-render.js). */
+    siret: company.shortRegistration(c),
+    _horsFrance: company.horsFrance(c) ? '1' : '',
     siren: c.siren || String(c.siret || '').slice(0, 9),
     tva: company.taxLine(c), forme_juridique: c.legalFormLabel || '', activite: c.nafLabel || '',
     immatriculation: company.registrationLine(c),
-    /* Entreprise canadienne non inscrite aux taxes : « néant », pas une ligne vide. */
-    numeros_taxes: c.country === 'CA' ? (c.taxNumbers || 'néant') : company.taxLine(c),
-    pays: c.country === 'CA' ? 'Canada' : (c.name ? 'France' : ''), province: c.provinceLabel || '',
+    /* Entreprise étrangère non inscrite aux taxes : « néant », pas une ligne vide. */
+    numeros_taxes: company.horsFrance(c) ? (company.taxLine(c) || 'néant') : company.taxLine(c),
+    pays: company.countryName(c), province: c.provinceLabel || '',
     adresse: [a.line1, a.line2].filter(Boolean).join(', '), code_postal: a.postalCode || '', ville: a.city || '',
     date_creation: c.creationDate ? String(c.creationDate).split('-').reverse().join('/') : '',
     email: d.email || '', telephone: d.phone || '', date_signature: d.date || '',
@@ -206,6 +217,7 @@ function initials(first, last) {
    signer, il l'a certifié. */
 function dirigeantCheck(reg, first, last, co) {
   if (co && co.country === 'CA') return 'Registre canadien non consulté — habilitation certifiée par le signataire';
+  if (company.isForeign(co)) return 'Registre étranger (' + (co.countryLabel || '') + ') non consulté — habilitation certifiée par le signataire';
   if (!reg) return 'Registre non consulté (saisie manuelle)';
   const list = reg.dirigeants || [];
   if (!list.length) return 'Aucun dirigeant publié au registre';
@@ -268,6 +280,12 @@ async function validate(body, found, ctx, strict) {
     ca.errors.forEach(function (e) { errs.push(e); });
     ca.company.addressLine = company.addressLine(ca.company.address);
     out.company = ca.company;
+  } else if (i === 0 && f.company && company.isForeign(f.company)) {
+    /* VIES seulement à la signature (strict) : l'aperçu ne l'attend pas. */
+    const et = await company.foreignCompany(f.company, core.parisToday(), { vies: !!strict });
+    et.errors.forEach(function (e) { errs.push(e); });
+    if (et.company) { et.company.addressLine = company.addressLine(et.company.address); out.company = et.company; }
+    else out.company = null;
   } else if (i === 0) {
     const c = f.company || {};
     const ident = String(c.siret || c.siren || '').replace(/\D/g, '');
@@ -545,7 +563,9 @@ module.exports = async (req, res) => {
           startNoWaiver: startNoWaiver(),
           qualites: QUALITES,
           qualitesCa: QUALITES_CA,
+          qualitesEtr: QUALITES_ETR,
           provinces: company.CA_PROVINCES,
+          paysEtrangers: company.paysPourPage(),
           roleSignataire: ctx.web && ctx.web.roleSignataire === 'prestataire' ? 'prestataire' : 'client',
           declarations: DECLARATIONS,
         },
@@ -573,6 +593,25 @@ module.exports = async (req, res) => {
             qualites: (x.dirigeants || []).map(function (d) { return d.qualite; }).filter(Boolean),
           };
         }),
+      });
+      return;
+    }
+
+    /* ── company-etranger : contrôle + VIES, avant de continuer ────────── */
+    if (action === 'company-etranger') {
+      const et = await company.foreignCompany(body.company || {}, core.parisToday(), { vies: true });
+      const C = et.company || {};
+      let prefill = null;
+      if (et.vies && et.vies.etat === 'valide' && (et.vies.name || et.vies.address)) {
+        prefill = { name: et.vies.name || '', address: company.viesAddressParts(et.vies.address) };
+      }
+      await core.appendAudit(found.ref, [{ type: 'entreprise_recherche', signer: i, data: {
+        pays: C.countryLabel || String((body.company || {}).country || ''), numero: C.registryNumber || '', tva: C.vatNumber || '',
+        vies: et.vies ? et.vies.etat : 'non applicable', erreurs: et.errors.length } }], info);
+      send(res, 200, {
+        ok: true, errors: et.idErrors,
+        vies: et.vies ? { etat: et.vies.etat, name: et.vies.name || '', address: et.vies.address || '' } : null,
+        vatNumber: C.vatNumber || '', registryNumber: C.registryNumber || '', prefill: prefill,
       });
       return;
     }
@@ -865,7 +904,7 @@ async function finalize(found, ctx, v, info, body) {
     nom_prenom: d0.rep.full, email: d0.email, telephone: d0.phone,
     entreprise: d0.company.name, type_entreprise: d0.company.legalFormLabel,
     siege_social: d0.company.addressLine, adresse: d0.company.addressLine, siret: d0.company.siret,
-    immatriculation: company.registrationLine(d0.company), pays: d0.company.country === 'CA' ? 'Canada' : 'France',
+    immatriculation: company.registrationLine(d0.company), pays: company.countryName(d0.company) || 'France',
     date_signature: d0.date, lu_approuve: d0.luApprouve, qualite: d0.rep.qualite,
   };
   Object.keys(d0.checks || {}).forEach(function (k) { fv[k] = d0.checks[k]; });

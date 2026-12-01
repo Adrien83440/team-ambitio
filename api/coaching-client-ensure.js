@@ -152,7 +152,9 @@ function identiteSociete(contrat) {
     companyLegalForm: String(c.legalFormLabel || '').trim(),
     siret: String(c.siret || '').replace(/\s+/g, ''),
     vatNumber: String(c.vatNumber || '').replace(/\s+/g, ''),
-    address: { line1: a.line1 || '', line2: a.line2 || '', postalCode: a.postalCode || '', city: a.city || '', country: a.country || 'France' },
+    /* countryCode : code ISO du pays (Espagne → ES) pour une société hors de
+       France ; absent pour la France et le Canada (anciens contrats). */
+    address: { line1: a.line1 || '', line2: a.line2 || '', postalCode: a.postalCode || '', city: a.city || '', country: a.country || 'France', countryCode: a.countryCode || (c.country === 'CA' ? 'CA' : (a.country && a.country !== 'France' ? '' : 'FR')) },
     nafLabel: String(c.nafLabel || '').trim(),
   };
 }

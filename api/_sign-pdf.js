@@ -20,6 +20,7 @@
 const { PDFDocument, StandardFonts, rgb, degrees, PDFName, PDFNumber, PDFHexString, PDFString, PDFArray, PDFDict } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
 const { timestamp } = require('./_tsa');
+const companyLookup = require('./_companyLookup');
 
 const INK = rgb(0.06, 0.09, 0.22);
 const NAVY = rgb(0.06, 0.09, 0.16);
@@ -157,7 +158,8 @@ function textFor(f, S, ctx) {
     case 'type_entreprise': return c.legalFormLabel || '';
     case 'siege_social':
     case 'adresse': return c.addressLine || '';
-    case 'siret': return c.siret || '';
+    /* Hors de France : l'immatriculation du pays (« NIF B12345678 — Espagne »). */
+    case 'siret': return companyLookup.shortRegistration(c);
     case 'nom_prenom': return S.repName ? (S.repName + (S.repQualite ? ', ' + S.repQualite : '')) : '';
     case 'email': return S.email || '';
     case 'telephone': return S.phone || '';
@@ -461,7 +463,7 @@ function eventDetail(e) {
   if (e.type === 'etape') return d.nom || '';
   if (e.type === 'case_cochee' || e.type === 'case_decochee') return d.libelle || d.id || '';
   if (e.type === 'entreprise_selectionnee' || e.type === 'entreprise_manuelle') return [d.nom, d.siret].filter(Boolean).join(' · ');
-  if (e.type === 'entreprise_recherche') return d.q || '';
+  if (e.type === 'entreprise_recherche') return d.q || [d.pays, d.numero, d.tva ? 'TVA ' + d.tva : '', d.vies ? 'VIES : ' + d.vies : ''].filter(Boolean).join(' · ');
   if (e.type === 'consentement') return d.libelle || d.id || '';
   if (e.type === 'mention_saisie') return d.nom ? (d.nom + ' : « ' + (d.valeur || '') + ' »') : '';
   if (e.type === 'lecture_terminee') return d.duree ? ('durée de lecture ' + d.duree) : '';
@@ -515,13 +517,14 @@ async function proofPages(doc, fonts, P) {
   ]);
   const C = P.company || {};
   const ca = C.country === 'CA';
+  const etr = companyLookup.isForeign(C);
   F.kv([
     [prest ? 'Prestataire' : 'Client', C.name],
     ['Forme juridique', C.legalFormLabel],
-    ['Pays', ca ? 'Canada' + (C.provinceLabel ? ' (' + C.provinceLabel + ')' : '') : ''],
-    ca ? ['Immatriculation', C.registryNumber ? C.registryLabel + ' ' + C.registryNumber + ' — ' + C.registryName : ''] : ['SIREN / SIRET', [C.siren, C.siret].filter(Boolean).join(' / ')],
-    ca ? ['Numéros de taxes', C.taxNumbers || 'Aucun déclaré'] : ['N° TVA intracommunautaire', C.vatNumber],
-    [ca ? 'Adresse' : 'Siège social', C.addressLine],
+    ['Pays', ca ? 'Canada' + (C.provinceLabel ? ' (' + C.provinceLabel + ')' : '') : (etr ? C.countryLabel : '')],
+    ca || etr ? ['Immatriculation', C.registryNumber ? C.registryLabel + ' ' + C.registryNumber + ' — ' + C.registryName : 'Aucune déclarée'] : ['SIREN / SIRET', [C.siren, C.siret].filter(Boolean).join(' / ')],
+    ca ? ['Numéros de taxes', C.taxNumbers || 'Aucun déclaré'] : [etr && !C.eu ? 'Numéro fiscal / TVA' : 'N° TVA intracommunautaire', C.vatNumber || (etr ? 'Aucun déclaré' : '')],
+    [ca || etr ? 'Adresse' : 'Siège social', C.addressLine],
     ['Vérification au registre', C.verification],
   ]);
 

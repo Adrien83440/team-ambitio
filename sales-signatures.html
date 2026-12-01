@@ -1758,7 +1758,10 @@ function openRecap(id){
   if(signed&&(r.company||r.representative)){
     var co=r.company||{},rp=r.representative||{};
     h+='<div class="rc-sec"><div class="rc-h">Signataire</div>';
-    if(co.name)h+=_rcRow('🏢','',co.legalFormLabel?'Société ('+co.legalFormLabel+')':'Société',co.name+(co.siret?' — SIRET '+co.siret:''));
+    /* Société hors de France (Canada, Espagne…) : son immatriculation et son pays à la place du SIRET. */
+    var coId=co.siret?' — SIRET '+co.siret:(co.registryNumber?' — '+(co.registryLabel||'N°')+' '+co.registryNumber:(co.vatNumber?' — TVA '+co.vatNumber:''));
+    var coPays=co.country&&co.country!=='FR'?' ('+(co.countryLabel||(co.country==='CA'?'Canada':co.country))+')':'';
+    if(co.name)h+=_rcRow('🏢','',co.legalFormLabel?'Société ('+co.legalFormLabel+')':'Société',co.name+coId+coPays);
     if(rp.firstName||rp.lastName)h+=_rcRow('👤','','Représentant',((rp.firstName||'')+' '+(rp.lastName||'')).trim()+(rp.qualite?' — '+rp.qualite:''));
     h+='</div>';
   }

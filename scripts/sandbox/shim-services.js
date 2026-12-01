@@ -174,6 +174,11 @@ async function __sbxFetch(url, opts) {
   if (u.hostname === 'recherche-entreprises.api.gouv.fr') {
     return resp(200, __registry(u.searchParams.get('q') || ''));
   }
+  /* VIES (TVA intracommunautaire, api/_companyForeign.js) : tout numéro au
+     bon format est « valide », sans nom ni adresse publiés (comme l'Espagne). */
+  if (u.hostname === 'ec.europa.eu' && /\/vies\/rest-api\/ms\//.test(u.pathname)) {
+    return resp(200, { isValid: true, requestDate: new Date().toISOString(), userError: 'VALID', name: '---', address: '---' });
+  }
   /* Polices du PDF composé (Source Serif 4, Montserrat) : simples
      téléchargements de fichiers publics, sans aucun effet. */
   if (method === 'GET' && (u.hostname === 'cdn.jsdelivr.net' || u.hostname === 'raw.githubusercontent.com' || u.hostname === 'fonts.gstatic.com')) {
