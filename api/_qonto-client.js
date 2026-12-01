@@ -22,6 +22,8 @@
 // Convention d'erreur du dossier billing : e.status = 4xx/5xx puis throw.
 // ============================================================================
 
+/* Pays ISO et régime de TVA (01/12/2026) : une seule règle, vat-regime-core.js. */
+const VR = require('../vat-regime-core.js');
 const PROD_BASE = 'https://thirdparty.qonto.com';
 const SANDBOX_BASE = 'https://thirdparty-sandbox.staging.qonto.co';
 
@@ -269,10 +271,10 @@ function truncate(value, max) {
 function einvoicingAddressFrom(client) {
   client = client || {};
   const addr = client.address || {};
-  const country = String(addr.country || 'FR').trim().toUpperCase();
+  const country = VR.isoPays(addr.countryCode) || VR.isoPays(addr.country) || (addr.country ? '' : 'FR');
   /* Hors France, le routage passe par Peppol avec une autre codification :
      on n'invente rien. */
-  if (country && country !== 'FR' && country !== 'FRANCE') return '';
+  if (country !== 'FR') return '';
 
   const digits = String(client.siret || '').replace(/\D/g, '');
   if (digits.length !== 9 && digits.length !== 14) return '';
@@ -324,7 +326,9 @@ function mapClientToQonto(client) {
     street_address: street,
     city: truncate(addr.city || '', 100),
     zip_code: truncate(addr.postalCode || '', 20),
-    country_code: truncate(addr.country || 'FR', 2).toUpperCase() || 'FR',
+    /* ISO 3166 exigé : avant, les 2 premières lettres du nom (« Allemagne »
+       → AL, « Suisse » → SU, « Royaume-Uni » → RO). */
+    country_code: VR.isoPays(addr.countryCode) || VR.isoPays(addr.country) || 'FR',
   };
 
   /* Adresse de livraison : uniquement si elle est réellement renseignée et
@@ -337,7 +341,7 @@ function mapClientToQonto(client) {
       street_address: truncate(dl1 + (dl2 ? (', ' + dl2) : ''), 250),
       city: truncate(del.city || '', 100),
       zip_code: truncate(del.postalCode || '', 20),
-      country_code: truncate(del.country || 'FR', 2).toUpperCase() || 'FR',
+      country_code: VR.isoPays(del.countryCode) || VR.isoPays(del.country) || 'FR',
     };
   }
 
@@ -356,6 +360,12 @@ function mapInvoiceToQonto(args) {
   const cfg = args.qontoConfig || {};
 
   const lines = Array.isArray(invoice.lines) ? invoice.lines : [];
+  /* Client exonéré (autoliquidation UE ou hors UE, posé à la validation) :
+     chaque ligne à 0 % porte sa raison d'exonération (Qonto, valeurs
+     françaises : S259 = article 259-1 du CGI). Une ancienne fiche « Hors TVA »
+     sans régime n'en porte pas, comme avant. */
+  const reg = VR.REGIMES[invoice.vatRegime] || null;
+  const exemption = reg && reg.exonere ? reg.qonto : '';
   const items = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i] || {};
@@ -366,6 +376,7 @@ function mapInvoiceToQonto(args) {
       unit_price: { value: moneyStr(l.unitPriceHt), currency: 'EUR' },
       vat_rate: vatRateToDecimal(l.vatRate),
     };
+    if (exemption && vatRateToDecimal(l.vatRate) === '0') item.vat_exemption_reason = exemption;
     const desc = truncate(l.description || '', 1800);
     if (desc) item.description = desc;
     const disc = Number(l.discountPct);
@@ -401,7 +412,9 @@ function mapInvoiceToQonto(args) {
   const terms = truncate(cfg.cgvShortText || '', 525);
   if (terms) payload.terms_and_conditions = terms;
 
-  if (invoice.notesPublic) payload.footer = truncate(invoice.notesPublic, 500);
+  /* Pied de facture : mention de TVA (autoliquidation / 259-1) d'abord. */
+  const footer = [invoice.vatMention || '', invoice.notesPublic || ''].filter(Boolean).join('\n');
+  if (footer) payload.footer = truncate(footer, 500);
 
   return payload;
 }

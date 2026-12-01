@@ -390,8 +390,23 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `vies`, `address.countryCode`, `siret` vide. Lignes imprimées en UN endroit (`_companyLookup` : `shortRegistration` = ce que vaut
   `{{siret}}` hors de France, « NIF B12345678 — Espagne », `registrationLine`, `countryName`, `taxLine`) ; le mot « SIRET » devant
   `{{siret}}` est retiré à la composition (`sansMotSiret` de `_contract-render.js`, même règle dans sign.html) : AUCUN modèle en base
-  n'a été modifié. **Non fait (2e livraison validée par Adrien)** : facturation d'un client étranger — UE hors taxes avec autoliquidation,
-  hors UE article 259-1 du CGI ; aujourd'hui `_qonto-client.js` et `_billing-pdf.js` ne savent pas le faire (TVA française appliquée).
+  n'a été modifié.
+  **Facturation des clients étrangers (01/12/2026, 2e livraison, choix d'Adrien)** : règle UNIQUE `vat-regime-core.js` (navigateur ↔
+  serveur, `window.VatRegime`) : régime `fr` (France, Monaco, société de l'UE SANS n° de TVA), `ue` (autre État de l'UE avec n° de TVA :
+  autoliquidation, art. 196 directive + art. 259-1 CGI), `hors_ue` (art. 259-1) ; déduit du pays + n° de TVA de la fiche, ou fixé par un
+  admin (`invoice_clients.vatRegime`, select de la fiche ; `address.countryCode` ISO posé à l'enregistrement ; `vatExempt` coché d'office,
+  `vatExemptParRegime`). À la validation (`api/invoice-validate.js` + `api/_regimeTva.js`) : la fiche reprend du contrat signé ce qui lui
+  MANQUE (n° de TVA VIES, pays, nom ; jamais si la fiche désigne un autre pays ou porte un SIRET ; trace `_identiteContrat`), puis est
+  cochée exonérée ; un brouillon NÉ D'UN PRÉLÈVEMENT calculé à 20 % est recalculé sur le montant prélevé (HT = TTC, TVA 0, état d'avant dans
+  `_avantRegimeTva`) ; une facture MANUELLE avec TVA pour un client exonéré est refusée ; plus de SIRET exigé hors de France ; la facture
+  porte `vatRegime` et `vatMention`. Qonto : `country_code` ISO (avant : 2 premières lettres du nom, « Allemagne » → AL),
+  `vat_exemption_reason: 'S259'` sur chaque ligne à 0 % (valeurs françaises lues sur docs.qonto.com : S293B, S262.1, S259, S283, S261,
+  S262, S263), mention en tête du `footer`. PDF maison : mention sous les totaux, pays en toutes lettres. Pilote de closing : contrat signé
+  d'une société exonérée → prélèvement prérempli au prix HT, sans TVA (`sansTva`, `tt(d)`). Facturation : encart « 🌍 clients hors de
+  France » (onglet Clients, lecture seule) et export CSV mensuel des factures en autoliquidation pour la déclaration européenne de services
+  (onglet Export). Une facture déjà numérotée n'est jamais modifiée (avoir à la main). Mentions = rédaction de l'agent, à faire valider par
+  l'expert-comptable. Non traité : `Functions/index.js` (les brouillons partent encore de `vatExempt` de la fiche, ce qui suffit) ; libellés
+  « TTC » de `payments.html` ; prélèvement hors zone SEPA (Maroc, États-Unis, Royaume-Uni en livres).
 - **Prélèvements rejetés → factures impayées (24/11/2026)** : `api/invoice-rejets.js`. Avant, seule la Cloud Function
   sur `paid_out` créait une facture : un rejet ne laissait aucune pièce pour le cabinet de recouvrement. Chaque prélèvement
   GoCardless `failed` / `customer_approval_denied` / `charged_back` (sans facture existante) crée un BROUILLON

@@ -17,6 +17,8 @@
 
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
+/* Nom du pays du client (une fiche synchronisée de GoCardless porte « ES »). */
+const VR = require('../vat-regime-core.js');
 
 /* ─── Constantes layout ─── */
 const PAGE_W = 595.28;
@@ -388,7 +390,9 @@ function drawInvoicePage(page, F, invoice, issuer, cgv, logoImg, logoDims, isCon
   if (ca.line2) { text(page, ca.line2, clientX, yC, F.helv, 9.5, COLOR_TEXT); yC += 12; }
   const cccp = (ca.postalCode || '') + ' ' + (ca.city || '');
   if (cccp.trim()) { text(page, cccp, clientX, yC, F.helv, 9.5, COLOR_TEXT); yC += 12; }
-  if (ca.country && ca.country !== 'France') { text(page, ca.country, clientX, yC, F.helv, 9.5, COLOR_TEXT); yC += 12; }
+  const caIso = VR.isoPays(ca.countryCode) || VR.isoPays(ca.country);
+  const caPays = caIso ? VR.nomPays(caIso) : (ca.country || '');
+  if (caPays && caIso !== 'FR') { text(page, caPays, clientX, yC, F.helv, 9.5, COLOR_TEXT); yC += 12; }
   if (c.siret) { text(page, 'SIRET ' + c.siret, clientX, yC, F.helv, 9, COLOR_MUTED); yC += 11; }
   if (c.vatNumber) { text(page, 'TVA ' + c.vatNumber, clientX, yC, F.helv, 9, COLOR_MUTED); yC += 11; }
   if (c.email) { text(page, c.email, clientX, yC, F.helv, 9, COLOR_MUTED); yC += 11; }
@@ -437,6 +441,17 @@ function drawInvoicePage(page, F, invoice, issuer, cgv, logoImg, logoDims, isCon
   const ttcStr = formatEur(invoice.totalTtc);
   text(page, ttcStr, totalsX + totalsW - widthOf(F.helvBold, ttcStr, 13), y, F.helvBold, 13, COLOR_TEXT);
   y += 22;
+
+  /* MENTION DE TVA (01/12/2026) : autoliquidation (client de l'UE) ou
+     article 259-1 (hors UE), posée à la validation (invoice.vatMention). */
+  if (invoice.vatMention) {
+    const mLines = wrapText(invoice.vatMention, F.helvBold, 9, CONTENT_W);
+    for (let i = 0; i < mLines.length; i++) {
+      text(page, mLines[i], M_LEFT, y, F.helvBold, 9, COLOR_TEXT);
+      y += 12;
+    }
+    y += 6;
+  }
 
   /* BLOC PAIEMENT */
   y = drawPaymentBlock(page, F, invoice, issuer, y);
