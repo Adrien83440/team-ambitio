@@ -144,7 +144,9 @@
     var sig = leadId ? lastSig(leadId) : null;
     if (!sig || sig.status !== 'signed' || !sig.company || !window.VatRegime) return null;
     var r = window.VatRegime.regimeSociete(sig.company);
-    return r.exonere ? r : null;
+    /* Tout régime autre que la France métropolitaine : exonéré (0 %) ou DOM
+       (8,5 %, Guadeloupe / Martinique / Réunion). */
+    return r.code !== 'fr' ? r : null;
   }
   function deal(cp, leadId) {
     var c = cp.choix || {}, P = pricing()[c.offre];
@@ -152,14 +154,19 @@
     var pc = c.paiement === 'pif' ? P.pif : P.mensualise;
     var n = c.paiement === 'pif' ? 1 : (Number(c.nmens) || 0);
     var ex = sansTva(leadId);
-    var ttc = ex ? pc.contracte : Math.round(pc.contracte * (1 + TVA) * 100) / 100;
+    var taux = ex ? (Number(ex.taux) || 0) / 100 : TVA;
+    var ttc = Math.round(pc.contracte * (1 + taux) * 100) / 100;
     var encaisse = c.encaisse != null && c.encaisse !== '' ? Number(c.encaisse) : (c.paiement === 'pif' ? pc.contracte : (n ? Math.round(pc.contracte / n) : 0));
     return { offre: c.offre, label: c.offre === 'Elite' ? 'Élite Phénix' : 'Business Phénix', code: offreCode(c.offre, c.paiement), paiement: c.paiement, n: n, ht: pc.contracte, ttc: ttc,
       mensTTC: n > 1 ? Math.round(ttc / n * 100) / 100 : ttc, encaisse: encaisse, booking: c.booking,
-      horsTva: ex ? ex.court : '' };
+      horsTva: ex && ex.exonere ? ex.court : '', tauxTva: Math.round(taux * 1000) / 10 };
   }
   /* Libellé du montant prélevé : « TTC », ou « sans TVA (Autoliquidation UE) ». */
-  function tt(d) { return d && d.horsTva ? ' sans TVA (' + d.horsTva + ')' : ' TTC'; }
+  function tt(d) {
+    if (d && d.horsTva) return ' sans TVA (' + d.horsTva + ')';
+    if (d && d.tauxTva && d.tauxTva !== 20) return ' TTC (TVA ' + String(d.tauxTva).replace('.', ',') + ' %)';
+    return ' TTC';
+  }
   function lastSig(leadId) {
     var list = (H.sigs(leadId) || []).filter(function (r) { return r.status !== 'cancelled'; });
     var signed = list.filter(function (r) { return r.status === 'signed'; });
@@ -469,7 +476,7 @@
     if (d && d.booking && (d.paiement === 'pif' || d.n) && H.demarrage && DC()) h += blocDemarrage(ui.leadId);
     if (d && (d.paiement === 'pif' || d.n)) {
       h += '<div class="cp-lb">Encaissé à la signature (HT)</div><input class="cp-in" type="number" min="0" step="50" data-cp-in="encaisse" value="' + esc(c.encaisse != null && c.encaisse !== '' ? c.encaisse : d.encaisse) + '">';
-      h += '<div class="cp-box g">Contrat : <b>' + euro(d.ht) + ' HT</b>' + (d.horsTva ? ' — client exonéré de TVA française (' + esc(d.horsTva) + ')' : ' (' + euro(d.ttc) + ' TTC)')
+      h += '<div class="cp-box g">Contrat : <b>' + euro(d.ht) + ' HT</b>' + (d.horsTva ? ' — client exonéré de TVA française (' + esc(d.horsTva) + ')' : ' (' + euro(d.ttc) + tt(d) + ')')
         + (d.paiement === 'pif' ? ' · prélevé en une fois : <b>' + euro(d.ttc) + tt(d) + '</b>' : ' · GoCardless : <b>' + d.n + ' × ' + euro(d.mensTTC) + tt(d) + '</b>')
         + '<br>Encaissé déclaré : <b>' + euro(d.encaisse) + ' HT</b>' + (d.horsTva ? '.' : ' — ce montant est en HT, GoCardless est en TTC.') + '</div>';
     }
@@ -663,7 +670,7 @@
       + 'Setting SB/NB : ' + (d && d.booking === 'sb' ? 'SB' : 'NB' + (setter ? ' ' + setter : '')) + '\n'
       + (differe(leadId) ? 'Démarrage différé : ' + DC().fr(differe(leadId).date) + '\n' : '')
       + 'Moyen de paiement : prélèvement\n'
-      + 'CA Contracté : ' + (d ? Math.round(d.ttc) : '') + (d && d.horsTva ? ' HT (sans TVA, ' + d.horsTva + ')' : ' TTC') + '\n'
+      + 'CA Contracté : ' + (d ? Math.round(d.ttc) : '') + (d && d.horsTva ? ' HT (sans TVA, ' + d.horsTva + ')' : tt(d)) + '\n'
       + 'Total collecté aujourd\'hui : ' + (d ? Math.round(d.encaisse) : '') + ' HT';
   }
   function cardBravo(leadId, l, cp, d) {

@@ -3695,7 +3695,7 @@ function openClientDrawer(clientId) {
   html += '    <div class="bill-form-row"><label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;color:var(--text)"><input type="checkbox" id="ctVatExempt" ' + (data.vatExempt ? 'checked' : '') + '/> Client exonéré de TVA (auto-liquidation, hors UE…)</label></div>';
   html += '  </div>';
   /* Régime de TVA (01/12/2026) : déduit du pays et du n° de TVA, ou fixé ici. */
-  var regOpts = [['', 'Automatique (déduit du pays et du n° de TVA)'], ['fr', 'France — TVA 20 %'], ['ue', 'Union européenne — autoliquidation'], ['hors_ue', 'Hors UE — TVA non applicable (art. 259-1)'], ['dom', 'DOM (Guadeloupe, Martinique, Réunion) — autoliquidation (art. 283-2)'], ['dom_hors', 'Guyane, Mayotte — TVA non applicable (art. 294-1)']];
+  var regOpts = [['', 'Automatique (déduit du pays et du n° de TVA)'], ['fr', 'France — TVA 20 %'], ['ue', 'Union européenne — autoliquidation'], ['hors_ue', 'Hors UE — TVA non applicable (art. 259-1)'], ['dom', 'DOM (Guadeloupe, Martinique, Réunion) — TVA 8,5 %'], ['dom_hors', 'Guyane, Mayotte — TVA non applicable (art. 294-1)']];
   html += '  <div class="bill-form-grid full" style="margin-top:10px"><div class="bill-form-row"><div class="bill-label">Régime de TVA</div><select class="bill-select" id="ctVatRegime" onchange="ctRegimeHint()">';
   regOpts.forEach(function (o) { html += '<option value="' + o[0] + '"' + ((data.vatRegime || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; });
   html += '</select><div class="bill-help" id="ctRegimeHelp" style="font-size:11px;margin-top:4px"></div></div></div>';
@@ -5960,7 +5960,7 @@ function renderVariantsRows() {
     html += '    <div class="bill-form-row"><div class="bill-label">Prix HT (€) <span class="bill-req">*</span></div><input class="bill-input" data-vrow="' + i + '" data-vfield="priceHt" type="number" min="0" step="0.01" value="' + attr(v.priceHt != null ? v.priceHt : '') + '" oninput="updateVariantField(this)"/></div>';
     html += '    <div class="bill-form-row"><div class="bill-label">TVA (%)</div>';
     html += '      <select class="bill-select" data-vrow="' + i + '" data-vfield="vatRate" onchange="updateVariantField(this)">';
-    const rates = [20, 10, 5.5, 2.1, 0];
+    const rates = [20, 10, 8.5, 5.5, 2.1, 0];
     for (let r = 0; r < rates.length; r++) {
       html += '<option value="' + rates[r] + '"' + ((v.vatRate != null ? v.vatRate : 20) == rates[r] ? ' selected' : '') + '>' + rates[r] + ' %</option>';
     }

@@ -10,9 +10,10 @@
 //      On recopie sur la fiche ce qui lui MANQUE (jamais d'écrasement), avec
 //      une trace `_identiteContrat`.
 //
-//   2. convertirEnExonere : un brouillon calculé avec la TVA française (la
-//      fiche n'était pas encore marquée quand le prélèvement est arrivé) est
-//      recalculé SUR CE QUI A ÉTÉ PRÉLEVÉ : HT = ancien TTC, TVA 0. La
+//   2. convertirAuTaux : un brouillon calculé à 20 % (la fiche n'était pas
+//      encore marquée quand le prélèvement est arrivé) est ramené au taux du
+//      régime (0 % exonéré, 8,5 % DOM) SUR CE QUI A ÉTÉ PRÉLEVÉ : le TTC ne
+//      bouge pas, HT et TVA se recalculent. La
 //      facture correspond toujours au montant réellement payé. L'état
 //      d'avant est gardé dans `_avantRegimeTva`.
 //
@@ -100,44 +101,59 @@ async function completerFicheDepuisContrat(db, admin, clientRef, card) {
   return { card: next, patch: patch, contrat: c };
 }
 
-/* Lignes et totaux d'un brouillon recalculés sans TVA, au montant prélevé.
-   → { ok, invoice } ou { ok:false, raison }. Fonction pure. */
-function convertirEnExonere(invoice) {
+/* Lignes et totaux d'un brouillon ramenés au taux de TVA du régime (0 %
+   pour un client exonéré, 8,5 % pour un client des DOM), SUR LE MONTANT
+   PRÉLEVÉ : le TTC de chaque ligne ne bouge pas, HT et TVA se recalculent.
+   → { ok, invoice } (invoice null si rien à changer) ou { ok:false, raison }.
+   Fonction pure. */
+function convertirAuTaux(invoice, taux) {
+  taux = Number(taux) || 0;
   const lines = Array.isArray(invoice.lines) ? invoice.lines : [];
-  if (!lines.some(function (l) { return Number(l && l.vatRate) > 0; })) return { ok: true, invoice: null };
+  if (!lines.some(function (l) { return (Number(l && l.vatRate) || 0) !== taux; })) return { ok: true, invoice: null };
   const out = [];
-  let totalGross = 0, totalDisc = 0, totalHt = 0;
+  let totalGross = 0, totalDisc = 0, totalHt = 0, totalVat = 0;
   for (let i = 0; i < lines.length; i++) {
     const l = Object.assign({}, lines[i]);
     const qty = Number(l.qty) || 0;
     const disc = Number(l.discountPct) || 0;
     const rate = Number(l.vatRate) || 0;
-    if (rate > 0 && disc > 0) return { ok: false, raison: 'Ligne ' + (i + 1) + ' : remise et TVA sur la même ligne — recalcule ce brouillon à la main (client exonéré de TVA).' };
-    if (rate > 0) {
+    if (rate !== taux && disc > 0) return { ok: false, raison: 'Ligne ' + (i + 1) + ' : remise sur une ligne à recalculer au taux de ' + taux + ' % — corrige ce brouillon à la main.' };
+    let ht, vat;
+    if (rate !== taux) {
       const ttc = round2(qty * Number(l.unitPriceHt) * (1 + rate / 100));
-      l.unitPriceHt = round2(ttc / qty);
-      l.vatRate = 0;
+      ht = round2(ttc / (1 + taux / 100));
+      vat = round2(ttc - ht);
+      l.unitPriceHt = round2(ht / qty);
+      ht = round2(qty * l.unitPriceHt);
+      vat = round2(ttc - ht);
+      l.vatRate = taux;
+      l.lineHtBeforeDiscount = ht; l.discountAmount = 0; l.lineHtAfterDiscount = ht;
+    } else {
+      const gross = round2(qty * Number(l.unitPriceHt));
+      const discAmount = round2(gross * disc / 100);
+      ht = round2(gross - discAmount);
+      vat = round2(ht * taux / 100);
+      l.lineHtBeforeDiscount = gross; l.discountAmount = discAmount; l.lineHtAfterDiscount = ht;
+      totalDisc += discAmount;
     }
-    const gross = round2(qty * Number(l.unitPriceHt));
-    const discAmount = round2(gross * disc / 100);
-    const ht = round2(gross - discAmount);
-    l.lineHtBeforeDiscount = gross; l.discountAmount = discAmount; l.lineHtAfterDiscount = ht;
-    l.lineVat = 0; l.lineTtc = ht;
-    totalGross += gross; totalDisc += discAmount; totalHt += ht;
+    l.lineVat = vat; l.lineTtc = round2(ht + vat);
+    totalGross += l.lineHtBeforeDiscount; totalHt += ht; totalVat += vat;
     out.push(l);
   }
-  totalHt = round2(totalHt);
+  totalHt = round2(totalHt); totalVat = round2(totalVat);
+  const totalTtc = round2(totalHt + totalVat);
   const before = round2(invoice.totalTtc);
-  if (Math.abs(totalHt - before) > 0.01 * lines.length) {
-    return { ok: false, raison: 'Recalcul sans TVA : ' + totalHt + ' € au lieu de ' + before + ' € prélevés — vérifie ce brouillon à la main.' };
+  if (Math.abs(totalTtc - before) > 0.01 * lines.length) {
+    return { ok: false, raison: 'Recalcul au taux de ' + taux + ' % : ' + totalTtc + ' € au lieu de ' + before + ' € prélevés — vérifie ce brouillon à la main.' };
   }
   return {
     ok: true,
     invoice: {
       lines: out, totalGrossHt: round2(totalGross), totalDiscount: round2(totalDisc), totalHt: totalHt,
-      totalVat: 0, totalTtc: totalHt, vatBreakdown: [{ rate: 0, base: totalHt, vat: 0 }],
+      totalVat: totalVat, totalTtc: totalTtc, vatBreakdown: [{ rate: taux, base: totalHt, vat: totalVat }],
     },
   };
 }
+function convertirEnExonere(invoice) { return convertirAuTaux(invoice, 0); }
 
-module.exports = { VR, contratEtranger, completerFicheDepuisContrat, convertirEnExonere };
+module.exports = { VR, contratEtranger, completerFicheDepuisContrat, convertirAuTaux, convertirEnExonere };

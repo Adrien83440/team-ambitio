@@ -278,6 +278,8 @@ html{scroll-padding-top:180px;scroll-behavior:auto}  /* nav 56px + topbar (poten
 </head>
 <body>
 
+<!-- Régime de TVA du client (France, exonéré, DOM 8,5 %) : vat-regime-core.js -->
+<script src="vat-regime-core.js"></script>
 <script src="nav.js"></script>
 
 <!-- LOADING -->
@@ -816,6 +818,17 @@ function makeClientSnapshot(c) {
 function clientExonere() {
   return !!(invoiceState.clientSnapshot && invoiceState.clientSnapshot.vatExempt);
 }
+/* Taux par défaut d'une nouvelle ligne : celui du régime du client
+   (0 % exonéré, 8,5 % DOM), sinon le taux de la configuration. */
+function tauxDefaut(tauxProduit) {
+  const cs = invoiceState.clientSnapshot;
+  if (cs && window.VatRegime) {
+    const r = VatRegime.regimeClient(cs);
+    if (r.code !== 'fr') return r.taux;
+  }
+  if (clientExonere()) return 0;
+  return tauxProduit != null ? tauxProduit : (billingConfig.vatRate != null ? billingConfig.vatRate : 20);
+}
 
 function showClientSelected(c) {
   const box = document.getElementById('clientSelectedBox');
@@ -918,7 +931,7 @@ function renderLineCard(l, idx) {
   html += '    <div><div class="inv-label">Quantité</div><input class="inv-input right" data-li="' + idx + '" data-lf="qty" type="number" min="0" step="0.01" value="' + attr(l.qty != null ? l.qty : 1) + '" oninput="onLineFieldChange(this)"/></div>';
   html += '    <div><div class="inv-label">PU HT (€)</div><input class="inv-input right" data-li="' + idx + '" data-lf="unitPriceHt" type="number" min="0" step="0.01" value="' + attr(l.unitPriceHt != null ? l.unitPriceHt : 0) + '" oninput="onLineFieldChange(this)"/></div>';
   html += '    <div><div class="inv-label">TVA</div><select class="inv-select" data-li="' + idx + '" data-lf="vatRate" onchange="onLineFieldChange(this)">';
-  const rates = [20, 10, 5.5, 2.1, 0];
+  const rates = [20, 10, 8.5, 5.5, 2.1, 0];
   for (let r = 0; r < rates.length; r++) {
     html += '<option value="' + rates[r] + '"' + ((l.vatRate != null ? l.vatRate : 20) == rates[r] ? ' selected' : '') + '>' + rates[r] + ' %</option>';
   }
@@ -981,7 +994,7 @@ function onProductSelect(sel) {
       lines[idx].unit = prod.baseUnit || 'forfait';
     }
     lines[idx].unitPriceHt = variant.priceHt || 0;
-    lines[idx].vatRate = clientExonere() ? 0 : (variant.vatRate != null ? variant.vatRate : 20);
+    lines[idx].vatRate = tauxDefaut(variant.vatRate != null ? variant.vatRate : 20);
   }
   invoiceState.lines = lines;
   markDirty();
@@ -1044,7 +1057,7 @@ function addLine() {
     unit: 'forfait',
     qty: 1,
     unitPriceHt: 0,
-    vatRate: clientExonere() ? 0 : (billingConfig.vatRate != null ? billingConfig.vatRate : 20),
+    vatRate: tauxDefaut(null),
     discountPct: 0
   });
   invoiceState.lines = lines;

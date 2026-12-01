@@ -98,15 +98,17 @@
 
   /* ── Départements d'outre-mer (01/12/2026, cas réel : une cliente dont la
      société est immatriculée à La Réunion) ──────────────────────────────
-     Territoires à part pour la TVA. Lecture de l'agent, À FAIRE CONFIRMER
-     par l'expert-comptable avant la mise en production :
-       · Guadeloupe, Martinique, La Réunion (régime 'dom') : prestation de
-         services rendue depuis la métropole à une entreprise qui y est
-         établie → facture hors taxes, TVA locale autoliquidée par le client
-         (article 283-2 du CGI), code Qonto S283 ;
+     Territoires à part pour la TVA (correction du 01/12/2026, position
+     d'Adrien vérifiée dans la doctrine) :
+       · Guadeloupe, Martinique, La Réunion (régime 'dom') : l'autoliquidation
+         de l'article 283-2 du CGI NE s'applique PAS quand le prestataire est
+         établi en métropole et le preneur assujetti dans l'un de ces
+         départements (BOFiP, BOI-TVA-DECLA-10-10-20 ; BOI-TVA-GEO-20-40) :
+         Ambitio reste redevable et facture la TVA au taux des DOM, 8,5 %
+         (taux normal ; 2,1 % taux réduit, sans objet ici) ;
        · Guyane, Mayotte (régime 'dom_hors') : TVA non applicable (article
-         294-1 du CGI) ; aucun code Qonto français ne lui correspond (S259
-         par défaut, à confirmer).
+         294-1 du CGI) ; aucun code Qonto français dédié (S259 par défaut).
+     À faire confirmer par l'expert-comptable.
      Détection : code postal du siège 971 / 972 / 974 (dom) ou 973 / 976
      (dom_hors), ou code / nom du territoire dans le champ Pays. */
   var DOM_ISO = { GP: 'dom', MQ: 'dom', RE: 'dom', GF: 'dom_hors', YT: 'dom_hors' };
@@ -126,8 +128,8 @@
     return '';
   }
 
-  var MENTION_DOM = 'Autoliquidation — TVA due par le preneur (article 283-2 du CGI). '
-    + 'Prestation de services rendue à un preneur établi en Guadeloupe, en Martinique ou à La Réunion.';
+  var MENTION_DOM = 'TVA au taux applicable en Guadeloupe, en Martinique et à La Réunion (8,5 %) : '
+    + 'prestation de services rendue à un preneur établi dans l\'un de ces départements.';
   var MENTION_DOM_HORS = 'TVA non applicable — article 294-1 du CGI (preneur établi en Guyane ou à Mayotte).';
 
   var MENTION_UE = 'Autoliquidation — TVA due par le preneur (article 196 de la directive 2006/112/CE). '
@@ -135,11 +137,11 @@
   var MENTION_HORS_UE = 'TVA non applicable — article 259-1 du CGI (prestation de services à un preneur établi hors de l\'Union européenne).';
 
   var REGIMES = {
-    fr: { code: 'fr', exonere: false, libelle: 'France — TVA 20 %', court: 'TVA FR', mention: '', qonto: '' },
-    ue: { code: 'ue', exonere: true, libelle: 'Union européenne — autoliquidation', court: 'Autoliquidation UE', mention: MENTION_UE, qonto: 'S259' },
-    hors_ue: { code: 'hors_ue', exonere: true, libelle: 'Hors UE — TVA non applicable (art. 259-1)', court: 'Hors UE', mention: MENTION_HORS_UE, qonto: 'S259' },
-    dom: { code: 'dom', exonere: true, libelle: 'DOM (Guadeloupe, Martinique, Réunion) — autoliquidation (art. 283-2)', court: 'Autoliquidation DOM', mention: MENTION_DOM, qonto: 'S283' },
-    dom_hors: { code: 'dom_hors', exonere: true, libelle: 'Guyane, Mayotte — TVA non applicable (art. 294-1)', court: 'Hors TVA (Guyane, Mayotte)', mention: MENTION_DOM_HORS, qonto: 'S259' },
+    fr: { code: 'fr', exonere: false, taux: 20, libelle: 'France — TVA 20 %', court: 'TVA FR', mention: '', qonto: '' },
+    ue: { code: 'ue', exonere: true, taux: 0, libelle: 'Union européenne — autoliquidation', court: 'Autoliquidation UE', mention: MENTION_UE, qonto: 'S259' },
+    hors_ue: { code: 'hors_ue', exonere: true, taux: 0, libelle: 'Hors UE — TVA non applicable (art. 259-1)', court: 'Hors UE', mention: MENTION_HORS_UE, qonto: 'S259' },
+    dom: { code: 'dom', exonere: false, taux: 8.5, libelle: 'DOM (Guadeloupe, Martinique, Réunion) — TVA 8,5 %', court: 'TVA DOM 8,5 %', mention: MENTION_DOM, qonto: '' },
+    dom_hors: { code: 'dom_hors', exonere: true, taux: 0, libelle: 'Guyane, Mayotte — TVA non applicable (art. 294-1)', court: 'Hors TVA (Guyane, Mayotte)', mention: MENTION_DOM_HORS, qonto: 'S259' },
   };
   function copie(r, extra) {
     var o = {};

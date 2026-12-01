@@ -408,9 +408,11 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   autoliquidation, art. 196 directive + art. 259-1 CGI), `hors_ue` (art. 259-1) ; déduit du pays + n° de TVA de la fiche, ou fixé par un
   admin (`invoice_clients.vatRegime`, select de la fiche ; `address.countryCode` ISO posé à l'enregistrement ; `vatExempt` coché d'office,
   `vatExemptParRegime`). **Outre-mer (01/12/2026, cas réel : société immatriculée à La Réunion)** : régimes `dom` (Guadeloupe, Martinique,
-  La Réunion : HT, autoliquidation art. 283-2, Qonto `S283`) et `dom_hors` (Guyane, Mayotte : TVA non applicable art. 294-1, Qonto `S259`
+  La Réunion : TVA 8,5 % collectée par Ambitio — l'autoliquidation 283-2 NE s'applique PAS d'un prestataire de métropole vers un
+  preneur assujetti de ces DOM, BOI-TVA-DECLA-10-10-20 / BOI-TVA-GEO-20-40 ; position d'Adrien du 01/12/2026) et `dom_hors` (Guyane, Mayotte : TVA non applicable art. 294-1, Qonto `S259`
   faute de code dédié), détectés par `domDe` (code postal 971-976, code GoCardless RE/GP/MQ/GF/YT, ou nom du territoire) ; le pays reste
-  FR (SIRET, annuaire de la facturation électronique). Lecture de l'agent À FAIRE CONFIRMER par l'expert-comptable avant mise en production.
+  FR (SIRET, annuaire de la facturation électronique). Chaque régime porte son `taux` (fr 20, ue / hors_ue / dom_hors 0, dom 8,5) :
+  `convertirAuTaux` ramène un brouillon né d'un prélèvement au taux du régime sur le montant prélevé ; pilote : TTC = HT × (1 + taux).
   À la validation (`api/invoice-validate.js` + `api/_regimeTva.js`) : la fiche reprend du contrat signé ce qui lui
   MANQUE (n° de TVA VIES, pays, nom ; jamais si la fiche désigne un autre pays ou porte un SIRET ; trace `_identiteContrat`), puis est
   cochée exonérée ; un brouillon NÉ D'UN PRÉLÈVEMENT calculé à 20 % est recalculé sur le montant prélevé (HT = TTC, TVA 0, état d'avant dans
