@@ -275,8 +275,9 @@ button,input,select,textarea{font-family:inherit;font-size:16px;color:inherit;}
     <div class="card" id="coCard">
       <div class="h2">Votre société</div>
       <div class="seg" id="coCountry">
-        <button type="button" class="seg-b on" data-action="co-country" data-c="FR">🇫🇷 Entreprise française</button>
-        <button type="button" class="seg-b" data-action="co-country" data-c="CA">🇨🇦 Entreprise canadienne</button>
+        <button type="button" class="seg-b on" data-action="co-country" data-c="FR">🇫🇷 France</button>
+        <button type="button" class="seg-b" data-action="co-country" data-c="CA">🇨🇦 Canada</button>
+        <button type="button" class="seg-b" data-action="co-country" data-c="ET">🌍 Autre pays</button>
       </div>
       <p class="sub" id="coSubFr">Le contrat est conclu au nom de votre entreprise. Saisissez son numéro SIRET (14 chiffres) ou SIREN (9 chiffres) : nous retrouvons ses informations dans l'annuaire officiel des entreprises.</p>
       <div id="coCa" style="display:none">
@@ -297,6 +298,28 @@ button,input,select,textarea{font-family:inherit;font-size:16px;color:inherit;}
         <div class="row3" style="margin-top:8px">
           <input class="inp" id="caCp" autocomplete="postal-code" placeholder="A1A 1A1" maxlength="7" style="text-transform:uppercase"/>
           <input class="inp" id="caCity" autocomplete="address-level2" placeholder="Ville"/>
+        </div>
+      </div>
+      <div id="coEt" style="display:none">
+        <p class="sub">Le contrat est conclu au nom de votre entreprise, telle qu'elle est immatriculée dans son pays. Ces informations figureront telles quelles sur le contrat : recopiez-les depuis l'extrait du registre de votre entreprise.</p>
+        <label class="lbl" for="etPays">Pays où l'entreprise est immatriculée</label><select class="inp" id="etPays"></select>
+        <input class="inp" id="etPaysAutre" style="display:none;margin-top:8px" placeholder="Nom du pays" autocomplete="country-name"/>
+        <div id="etIds" style="display:none">
+          <div class="row2">
+            <div id="etIdBox"><label class="lbl" for="etId" id="etIdLbl">N° d'immatriculation</label><input class="inp" id="etId" autocomplete="off" style="text-transform:uppercase"/></div>
+            <div id="etVatBox"><label class="lbl" for="etVat" id="etVatLbl">N° de TVA intracommunautaire</label><input class="inp" id="etVat" autocomplete="off" style="text-transform:uppercase"/></div>
+          </div>
+          <div class="help" id="etIdHelp"></div>
+          <div style="margin-top:10px"><button type="button" class="btn btn-l" data-action="et-verif" id="etBtn">Vérifier le numéro</button></div>
+          <div id="etVerif"></div>
+          <label class="lbl" for="etName">Nom de l'entreprise (tel qu'immatriculé)</label><input class="inp" id="etName" autocomplete="organization"/>
+          <label class="lbl" for="etForm">Forme juridique</label><input class="inp" id="etForm" list="etForms" placeholder="S.L., GmbH, Sàrl, Ltd…"/><datalist id="etForms"></datalist>
+          <label class="lbl" for="etL1">Adresse de l'entreprise</label><input class="inp" id="etL1" autocomplete="address-line1" placeholder="N° et rue"/>
+          <input class="inp" id="etL2" style="margin-top:8px" autocomplete="address-line2" placeholder="Complément (facultatif)"/>
+          <div class="row3" style="margin-top:8px">
+            <input class="inp" id="etCp" autocomplete="postal-code" placeholder="Code postal" maxlength="12" style="text-transform:uppercase"/>
+            <input class="inp" id="etCity" autocomplete="address-level2" placeholder="Ville"/>
+          </div>
         </div>
       </div>
       <div id="coSearchBox">
@@ -441,7 +464,7 @@ button,input,select,textarea{font-family:inherit;font-size:16px;color:inherit;}
 var TOKEN=(new URLSearchParams(location.search).get('t')||'').replace(/[^A-Za-z0-9]/g,'');
 var S={step:0,reqId:'',signerIndex:0,load:null,content:null,
   read:{seen:{},count:0,total:0,end:false,startedAt:0,done:false},
-  co:null,coManual:false,coResults:[],coCountry:'FR',
+  co:null,coManual:false,coResults:[],coCountry:'FR',et:{key:'',res:null,busy:false},
   checks:{},decl:{pouvoir:false,esign:false},
   pad:{strokes:0,points:0,t0:0,t1:0,minX:1e9,minY:1e9,maxX:-1e9,maxY:-1e9},sigMode:'dessin',
   sent:{},queue:[],busy:false};
@@ -503,6 +526,7 @@ function val(id){var e=$(id);return e?e.value:'';}
 function saveDraft(){
   try{localStorage.setItem(draftKey(),JSON.stringify({co:S.content&&S.content.form.needsCompany?S.co:null,coManual:S.coManual,f:val('rFirst'),l:val('rLast'),q:val('rQual'),qa:val('rQualAutre'),
     m:{n:val('mName'),fo:val('mForm'),s:val('mSiret')},a:{l1:val('aL1'),l2:val('aL2'),cp:val('aCp'),c:val('aCity')},
+    et:{p:val('etPays'),pa:val('etPaysAutre'),id:val('etId'),v:val('etVat'),n:val('etName'),fo:val('etForm'),l1:val('etL1'),l2:val('etL2'),cp:val('etCp'),c:val('etCity')},
     cc:S.coCountry,ca:{n:val('caName'),fo:val('caForm'),p:val('caProv'),num:val('caNum'),g:val('caGst'),q:val('caQst'),l1:val('caL1'),l2:val('caL2'),cp:val('caCp'),c:val('caCity')}}));}catch(e){}
 }
 function loadDraft(){try{return JSON.parse(localStorage.getItem(draftKey())||'null');}catch(e){return null;}}
@@ -609,10 +633,10 @@ function loadContent(){
 function phValue(key){
   var c=currentCompany();
   if(key==='entreprise')return c&&c.name;
-  if(key==='siret')return c&&(c.country==='CA'?(c.registryNumber?caReg(c.province).label+' '+c.registryNumber:''):c.siret);
-  if(key==='immatriculation')return c&&(c.country==='CA'?(c.registryNumber?caReg(c.province).label+' '+c.registryNumber+' ('+caReg(c.province).name+')':''):(c.siret?'SIRET '+fmtSiret(c.siret):''));
-  if(key==='numeros_taxes')return c&&(c.country==='CA'?(taxLine(c)||'néant'):taxLine(c));
-  if(key==='pays')return c&&(c.country==='CA'?'Canada':(c.name?'France':''));
+  if(key==='siret')return c&&shortReg(c);
+  if(key==='immatriculation')return c&&regLine(c);
+  if(key==='numeros_taxes')return c&&(horsFr(c)?(taxLine(c)||'néant'):taxLine(c));
+  if(key==='pays')return c&&countryName(c);
   if(key==='province')return c&&c.country==='CA'&&S.content.form.provinces?S.content.form.provinces[c.province]||'':'';
   if(key==='siege_social')return c&&addrLine(c.address);
   if(key==='nom_prenom'){var f=$('rFirst').value.trim(),l=$('rLast').value.trim();return (f||l)?(f+' '+l).trim():'';}
@@ -636,6 +660,9 @@ var PH_LABEL={prenom:'votre prénom',nom:'votre nom',siren:'SIREN',tva:'n° TVA'
 function inline(s){
   var h=esc(s);
   h=h.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  /* Société hors de France : le mot « SIRET » devant {{siret}} disparaît
+     (même règle que le serveur, _contract-render.js sansMotSiret). */
+  h=h.replace(/\bSIRET\s*(?::\s*)?(?=\{\{siret\}\})/g,function(m){return '<span data-siret-lbl="1"'+(horsFr(currentCompany())?' style="display:none"':'')+'>'+m+'</span>';});
   h=h.replace(/\{\{field:([A-Za-z0-9_]+)\}\}/g,function(m,id){
     var t=findText(id),cd=findCond(id);
     if(cd)return '<span class="ph ok">'+(cd.value?'☑ retenu':'☐ non retenu')+'</span>';
@@ -792,10 +819,14 @@ function buildForm(){
   var pv='';
   var P=F.provinces||{};for(var pk in P){if(Object.prototype.hasOwnProperty.call(P,pk))pv+='<option value="'+esc(pk)+'">'+esc(P[pk])+'</option>';}
   $('caProv').innerHTML=pv;$('caProv').value='QC';caProvUi();
+  var ep='<option value="">Choisissez le pays…</option>';
+  (F.paysEtrangers||[]).forEach(function(x){ep+='<option value="'+esc(x.code)+'">'+esc((x.drapeau?x.drapeau+' ':'')+x.label)+'</option>';});
+  $('etPays').innerHTML=ep;etUi();
   $('todayEx').textContent=S.content.today;
   if(!F.needsCompany){
     S.co=F.company;
     if(F.company&&F.company.country==='CA'){S.coCountry='CA';fillQualites();}
+    else if(isEtr(F.company)){S.coCountry='ET';fillQualites();}
     $('coCard').innerHTML='<div class="h2">La société</div><p class="sub">Renseignée par le premier signataire.</p>'+companyCard(F.company);
   }
   /* Cases à cocher */
@@ -832,6 +863,9 @@ function buildForm(){
   if(D&&F.needsCompany){
     if(D.cc==='CA'&&D.ca){S.coCountry='CA';$('caName').value=D.ca.n||'';$('caForm').value=D.ca.fo||'';if(D.ca.p)$('caProv').value=D.ca.p;$('caNum').value=D.ca.num||'';$('caGst').value=D.ca.g||'';$('caQst').value=D.ca.q||'';
       $('caL1').value=D.ca.l1||'';$('caL2').value=D.ca.l2||'';$('caCp').value=D.ca.cp||'';$('caCity').value=D.ca.c||'';caProvUi();fillQualites();countryButtons();}
+    if(D.cc==='ET'&&D.et){S.coCountry='ET';if(D.et.p)$('etPays').value=D.et.p;$('etPaysAutre').value=D.et.pa||'';etUi();
+      $('etId').value=D.et.id||'';$('etVat').value=D.et.v||'';$('etName').value=D.et.n||'';$('etForm').value=D.et.fo||'';
+      $('etL1').value=D.et.l1||'';$('etL2').value=D.et.l2||'';$('etCp').value=D.et.cp||'';$('etCity').value=D.et.c||'';fillQualites();countryButtons();}
     if(D.co){S.co=D.co;S.coManual=!!D.coManual;}
     if(D.coManual){S.coManual=true;}
     $('mName').value=(D.m&&D.m.n)||'';$('mForm').value=(D.m&&D.m.fo)||'';$('mSiret').value=(D.m&&D.m.s)||'';
@@ -848,6 +882,7 @@ function buildForm(){
 
 /* ═══ ÉTAPE 3 — SOCIÉTÉ ═══ */
 function addrLine(a){if(!a)return '';var l1=[a.line1,a.line2].filter(Boolean).join(', ');
+  if(a.countryCode!==undefined&&a.country&&a.country!=='France')return [l1,[a.postalCode,a.city].filter(Boolean).join(' '),a.country].filter(Boolean).join(', ');
   if(a.country&&a.country!=='France')return [l1,[a.city,a.region?'('+a.region+')':'',a.postalCode].filter(Boolean).join(' '),a.country].filter(Boolean).join(', ');
   var l2=[a.postalCode,a.city].filter(Boolean).join(' ');return [l1,l2].filter(Boolean).join(', ');}
 /* Entreprise canadienne : pas d'annuaire interrogeable, saisie contrôlée.
@@ -855,10 +890,24 @@ function addrLine(a){if(!a)return '';var l1=[a.line1,a.line2].filter(Boolean).jo
 function caReg(p){return p==='QC'?{label:'NEQ',name:'Registraire des entreprises du Québec',digits:10}:{label:'NE',name:'numéro d\'entreprise fédéral (Agence du revenu du Canada)',digits:9};}
 function caPostal(v){var c=String(v||'').toUpperCase().replace(/\s+/g,'');return /^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z]\d[ABCEGHJ-NPRSTV-Z]\d$/.test(c)?c.slice(0,3)+' '+c.slice(3):'';}
 function caTax(v,kind){var c=String(v||'').toUpperCase().replace(/[\s-]+/g,'');if(!c)return '';var m=kind==='tvq'?/^(\d{10})TQ(\d{4})$/.exec(c):/^(\d{9})RT(\d{4})$/.exec(c);return m?m[1]+(kind==='tvq'?' TQ':' RT')+m[2]:null;}
-function taxLine(c){if(!c)return '';if(c.country!=='CA')return c.vatNumber||'';if(c.taxNumbers)return c.taxNumbers;var g=caTax(c.gstNumber,'tps'),q=caTax(c.qstNumber,'tvq');return [g?'TPS/TVH '+g:'',q?'TVQ '+q:''].filter(Boolean).join(' · ');}
+/* Pays de la société : France (pas de champ country), Canada (CA), autre
+   pays (code ISO, api/_companyForeign.js). Mêmes lignes imprimées que le
+   serveur (_companyLookup : shortRegistration, registrationLine…). */
+function isEtr(c){return !!(c&&c.country&&c.country!=='FR'&&c.country!=='CA');}
+function horsFr(c){return !!(c&&c.country&&c.country!=='FR');}
+function countryName(c){if(!c)return '';if(isEtr(c))return c.countryLabel||'';if(c.country==='CA')return 'Canada';return c.name?'France':'';}
+function shortReg(c){if(!c)return '';
+  if(isEtr(c))return c.registryNumber?c.registryLabel+' '+c.registryNumber+' — '+c.countryLabel:(c.vatNumber?'TVA '+c.vatNumber+' — '+c.countryLabel:'');
+  if(c.country==='CA')return c.registryNumber?caReg(c.province).label+' '+c.registryNumber:'';
+  return c.siret||'';}
+function regLine(c){if(!c)return '';
+  if(isEtr(c))return c.registryNumber?c.registryLabel+' '+c.registryNumber+' — '+c.registryName+' — '+c.countryLabel:(c.vatNumber?'n° de TVA '+c.vatNumber+' ('+c.countryLabel+')':'');
+  if(c.country==='CA')return c.registryNumber?caReg(c.province).label+' '+c.registryNumber+' ('+caReg(c.province).name+')':'';
+  return c.siret?'SIRET '+fmtSiret(c.siret):'';}
+function taxLine(c){if(!c)return '';if(isEtr(c))return c.vatNumber||'';if(c.country!=='CA')return c.vatNumber||'';if(c.taxNumbers)return c.taxNumbers;var g=caTax(c.gstNumber,'tps'),q=caTax(c.qstNumber,'tvq');return [g?'TPS/TVH '+g:'',q?'TVQ '+q:''].filter(Boolean).join(' · ');}
 function caProvUi(){var r=caReg($('caProv').value);$('caNumLbl').textContent=r.label==='NEQ'?'NEQ — numéro d\'entreprise du Québec (10 chiffres)':'Numéro d\'entreprise — NE (9 chiffres)';show('caQstBox',$('caProv').value==='QC');}
 function fillQualites(){
-  var F=S.content.form,cur=$('rQual').value,list=(S.coCountry==='CA'&&F.qualitesCa)?F.qualitesCa:F.qualites;
+  var F=S.content.form,cur=$('rQual').value,list=(S.coCountry==='CA'&&F.qualitesCa)?F.qualitesCa:((S.coCountry==='ET'&&F.qualitesEtr)?F.qualitesEtr:F.qualites);
   var q='<option value="">Choisissez…</option>';
   list.forEach(function(x){q+='<option>'+esc(x)+'</option>';});
   q+='<option value="Autre">Autre…</option>';
@@ -867,11 +916,71 @@ function fillQualites(){
 }
 function countryButtons(){var bs=document.querySelectorAll('#coCountry .seg-b');for(var i=0;i<bs.length;i++)bs[i].classList.toggle('on',bs[i].getAttribute('data-c')===S.coCountry);}
 function setCountry(c){
-  c=c==='CA'?'CA':'FR';
+  c=c==='CA'||c==='ET'?c:'FR';
   if(c===S.coCountry)return;
   S.coCountry=c;
   countryButtons();fillQualites();renderCompany();saveDraft();
 }
+/* ═══ Entreprise d'un autre pays (01/12/2026) ═══
+   Règles et contrôles : serveur (api/_companyForeign.js). La page guide :
+   « Vérifier » (ou « Continuer ») envoie pays + identifiant + TVA au
+   serveur, qui contrôle la clé et interroge VIES dans l'UE ; tant que ce
+   contrôle n'a pas réussi pour les numéros saisis, on ne passe pas. */
+function etDef(code){var L=(S.content&&S.content.form.paysEtrangers)||[];code=code===undefined?val('etPays'):code;for(var i=0;i<L.length;i++)if(L[i].code===code)return L[i];return null;}
+function up(v){return String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
+function etUi(){
+  var d=etDef();
+  show('etIds',!!d);show('etPaysAutre',!!(d&&d.autre));
+  if(!d){refreshBar();return;}
+  $('etIdLbl').textContent=d.idLabel+(d.fromVat?'':(d.idRequired?'':' (facultatif)'));
+  $('etId').placeholder=d.idPh||'';
+  var h=d.idName?(d.idLabel+' : '+d.idName+'.'):'';
+  if(d.eu&&d.fromVat){hide('etVatBox');h+=' Votre numéro de TVA intracommunautaire en découle ('+d.vatPrefix+' + '+d.idLabel+') : il est vérifié dans VIES, le registre européen des numéros de TVA.';}
+  else if(d.eu){show('etVatBox');$('etVatLbl').textContent='N° de TVA intracommunautaire';$('etVat').placeholder=d.vatPrefix+'…';h+=' Le numéro de TVA intracommunautaire est obligatoire : il est vérifié dans VIES, le registre européen des numéros de TVA.';}
+  else{show('etVatBox');$('etVatLbl').textContent=(d.vatOpt||'N° fiscal ou de TVA')+' (facultatif)';$('etVat').placeholder='';}
+  $('etIdHelp').textContent=h;
+  var fo='';(d.forms||[]).forEach(function(x){fo+='<option value="'+esc(x)+'"></option>';});$('etForms').innerHTML=fo;
+  $('etCp').placeholder=d.postalRe?'Code postal':'Code postal (facultatif)';
+  etRender();refreshBar();
+}
+function etKey(){var d=etDef();return d?[d.code,d.autre?val('etPaysAutre').trim():'',up(val('etId')),d.fromVat?'':up(val('etVat'))].join('|'):'';}
+function etVerified(){return !!(S.et.res&&S.et.key===etKey()&&!(S.et.res.errors||[]).length);}
+function etCompany(){
+  var d=etDef();if(!d)return {country:'',countryLabel:'',name:val('etName').trim(),address:{}};
+  var ok=S.et.res&&S.et.key===etKey(),lbl=d.autre?val('etPaysAutre').trim():d.label;
+  return {country:d.code,countryLabel:lbl,countryName:d.autre?lbl:'',eu:d.eu,name:val('etName').trim(),legalFormLabel:val('etForm').trim(),
+    registryLabel:d.idLabel,registryName:d.idName,
+    registryNumber:ok&&S.et.res.registryNumber!==undefined?S.et.res.registryNumber:up(val('etId')),
+    vatNumber:ok&&S.et.res.vatNumber!==undefined?S.et.res.vatNumber:(d.fromVat?(val('etId')?d.vatPrefix+up(val('etId')):''):(d.eu&&up(val('etVat'))&&up(val('etVat')).indexOf(d.vatPrefix)!==0?d.vatPrefix+up(val('etVat')):val('etVat').trim().toUpperCase())),
+    address:{line1:val('etL1').trim(),line2:val('etL2').trim(),postalCode:val('etCp').trim().toUpperCase(),city:val('etCity').trim(),region:'',country:lbl,countryCode:d.autre?'':d.code}};
+}
+function etRender(){
+  var R=S.et.res,b=$('etVerif');if(!b)return;
+  if(!R||S.et.key!==etKey()){b.innerHTML='';return;}
+  var h='';
+  if((R.errors||[]).length)h='<div class="note note-r">'+R.errors.map(esc).join('<br/>')+'</div>';
+  else if(R.vies&&R.vies.etat==='valide')h='<div class="note note-g">✓ Numéro de TVA <strong>'+esc(R.vatNumber)+'</strong> vérifié dans VIES (registre européen).'+(R.vies.name?'<br/>Nom publié : '+esc(R.vies.name):'<br/>Ce pays ne publie ni le nom ni l\'adresse : complétez-les ci-dessous.')+'</div>';
+  else if(R.vies&&R.vies.etat==='indisponible')h='<div class="note note-a">Le registre européen VIES ne répond pas pour le moment. Vous pouvez continuer : le numéro de TVA sera vérifié de nouveau au moment de la signature.</div>';
+  else h='<div class="note note-b">Numéro enregistré'+(R.registryNumber?' : '+esc(R.registryNumber):'')+'. Le registre de ce pays n\'est pas consultable en ligne : il n\'est pas vérifié automatiquement, recopiez-le avec soin.</div>';
+  b.innerHTML='<div style="margin-top:10px">'+h+'</div>';
+}
+function etPayload(){var c=etCompany();return {country:c.country,countryName:c.countryName||'',name:c.name,legalFormLabel:c.legalFormLabel,registryNumber:val('etId'),vatNumber:val('etVat'),address:c.address};}
+function etVerify(after){
+  var d=etDef();if(!d||S.et.busy)return;
+  var key=etKey(),b=$('etBtn');S.et.busy=true;b.disabled=true;b.innerHTML='<span class="spin"></span> Vérification…';
+  api('company-etranger',{company:etPayload()}).then(function(o){
+    S.et.busy=false;b.disabled=false;b.textContent='Vérifier le numéro';
+    if(!o.ok){S.et.res=null;$('etVerif').innerHTML='<div class="note note-r" style="margin-top:10px">'+esc(o.j.error||'Vérification impossible. Réessayez.')+'</div>';return;}
+    S.et.key=key;S.et.res=o.j;
+    var P=o.j.prefill;
+    if(P){if(P.name&&!val('etName').trim())$('etName').value=P.name;
+      var A=P.address;if(A&&!val('etL1').trim()&&!val('etCity').trim()){$('etL1').value=A.line1||'';$('etCp').value=A.postalCode||'';$('etCity').value=A.city||'';}}
+    etRender();refreshPlaceholders();refreshBar();saveDraft();
+    if(after&&etVerified())after();
+    else if(after&&(o.j.errors||[]).length){ferr($('etId'),o.j.errors[0]);try{$('etVerif').scrollIntoView({behavior:'smooth',block:'center'});}catch(x){}}
+  }).catch(function(){S.et.busy=false;b.disabled=false;b.textContent='Vérifier le numéro';$('etVerif').innerHTML='<div class="note note-r" style="margin-top:10px">Connexion indisponible. Réessayez.</div>';});
+}
+function etPostalOk(){var d=etDef();if(!d)return false;var cp=val('etCp').trim().toUpperCase().replace(/\s+/g,' ');if(d.code==='LU')cp=cp.replace(/^L-?/,'L-');if(d.code==='PT'&&/^\d{7}$/.test(cp))cp=cp.slice(0,4)+'-'+cp.slice(4);return !d.postalRe||new RegExp(d.postalRe).test(cp);}
 function fmtSiret(s){s=String(s||'');return s.length===14?s.slice(0,3)+' '+s.slice(3,6)+' '+s.slice(6,9)+' '+s.slice(9):s;}
 function coSearch(){
   var q=$('coQ').value.trim();
@@ -900,6 +1009,14 @@ function coPick(i){
 }
 function companyCard(c){
   if(!c)return '';
+  if(isEtr(c))return '<div class="co">'
+    +'<div class="co-row"><span class="co-k">Entreprise</span><span class="co-v">'+esc(c.name)+'</span></div>'
+    +'<div class="co-row"><span class="co-k">Pays</span><span class="co-v">'+esc(c.countryLabel||'—')+'</span></div>'
+    +'<div class="co-row"><span class="co-k">Forme juridique</span><span class="co-v">'+esc(c.legalFormLabel||'—')+'</span></div>'
+    +(c.registryNumber?'<div class="co-row"><span class="co-k">'+esc(c.registryLabel||'Immatriculation')+'</span><span class="co-v">'+esc(c.registryNumber)+'</span></div>':'')
+    +(c.vatNumber?'<div class="co-row"><span class="co-k">N° TVA</span><span class="co-v">'+esc(c.vatNumber)+'</span></div>':'')
+    +'<div class="co-row"><span class="co-k">Adresse</span><span class="co-v">'+esc(c.addressLine||addrLine(c.address))+'</span></div>'
+    +'</div>';
   if(c.country==='CA')return '<div class="co">'
     +'<div class="co-row"><span class="co-k">Entreprise</span><span class="co-v">'+esc(c.name)+'</span></div>'
     +'<div class="co-row"><span class="co-k">Forme juridique</span><span class="co-v">'+esc(c.legalFormLabel||'—')+'</span></div>'
@@ -916,9 +1033,9 @@ function companyCard(c){
     +'</div>';
 }
 function renderCompany(){
-  var ca=S.coCountry==='CA';
-  show('coCa',ca);show('coSubFr',!ca);
-  if(ca){hide('coSearchBox');hide('coSelected');hide('coManual');hide('coAddr');$('dirChips').innerHTML='';refreshBar();return;}
+  var ca=S.coCountry==='CA',et=S.coCountry==='ET';
+  show('coCa',ca);show('coEt',et);show('coSubFr',!ca&&!et);
+  if(ca||et){hide('coSearchBox');hide('coSelected');hide('coManual');hide('coAddr');$('dirChips').innerHTML='';refreshBar();return;}
   if(S.coManual){hide('coSearchBox');hide('coSelected');show('coManual');show('coAddr');hide('coAddrNote');
     $('coSelected').innerHTML='';refreshBar();return;}
   hide('coManual');
@@ -942,6 +1059,7 @@ function currentCompany(){
   if(S.coCountry==='CA')return {country:'CA',name:val('caName').trim(),legalFormLabel:val('caForm').trim(),province:val('caProv'),registryNumber:val('caNum').replace(/\D/g,''),
     gstNumber:val('caGst').trim(),qstNumber:val('caProv')==='QC'?val('caQst').trim():'',
     address:{line1:val('caL1').trim(),line2:val('caL2').trim(),postalCode:caPostal(val('caCp'))||val('caCp').trim(),city:val('caCity').trim(),region:val('caProv'),country:'Canada'}};
+  if(S.coCountry==='ET')return etCompany();
   if(S.coManual)return {name:val('mName').trim(),legalFormLabel:$('mForm').value.trim(),siret:$('mSiret').value.replace(/\D/g,''),address:{line1:$('aL1').value.trim(),line2:$('aL2').value.trim(),postalCode:$('aCp').value.trim(),city:$('aCity').value.trim()}};
   if(!S.co)return null;
   var c=JSON.parse(JSON.stringify(S.co));
@@ -968,6 +1086,16 @@ function missing(step){
       if(c.registryNumber.length!==rg.digits)m.push(rg.label+' ('+rg.digits+' chiffres)');
       if(caTax(c.gstNumber,'tps')===null)m.push('N° de TPS/TVH');if(caTax(c.qstNumber,'tvq')===null)m.push('N° de TVQ');
       if(!c.address.line1||!caPostal(c.address.postalCode)||!c.address.city)m.push('Adresse de l\'entreprise');
+    }
+    else if(S.content.form.needsCompany&&S.coCountry==='ET'){
+      var ed=etDef();
+      if(!ed)m.push('Pays de l\'entreprise');
+      else{
+        if(ed.autre&&val('etPaysAutre').trim().length<3)m.push('Nom du pays');
+        if(!etVerified())m.push('Vérification du numéro');
+        if(!c.name)m.push('Nom de l\'entreprise');if(!c.legalFormLabel)m.push('Forme juridique');
+        if(!c.address.line1||!c.address.city||!etPostalOk())m.push('Adresse de l\'entreprise');
+      }
     }
     else if(S.content.form.needsCompany){
       if(!c)m.push('Recherchez votre société');
@@ -1031,6 +1159,20 @@ function flagMissing(step){
       if(!caPostal(val('caCp')))f('caCp','Code postal au format A1A 1A1.');
       if(!val('caCity').trim())f('caCity','Ville obligatoire.');
     }
+    else if(S.content.form.needsCompany&&S.coCountry==='ET'){
+      var ed2=etDef();
+      if(!ed2)f('etPays','Choisissez le pays où l\'entreprise est immatriculée.');
+      else{
+        if(ed2.autre&&val('etPaysAutre').trim().length<3)f('etPaysAutre','Nom du pays obligatoire.');
+        if(S.et.res&&S.et.key===etKey()&&(S.et.res.errors||[]).length)f('etId',S.et.res.errors[0]);
+        else if(!etVerified())f('etId','Saisissez le numéro, puis « Vérifier le numéro ».');
+        if(!val('etName').trim())f('etName','Nom de l\'entreprise obligatoire.');
+        if(!val('etForm').trim())f('etForm','Forme juridique obligatoire.');
+        if(!val('etL1').trim())f('etL1','Adresse obligatoire.');
+        if(!etPostalOk())f('etCp','Code postal invalide pour ce pays.');
+        if(!val('etCity').trim())f('etCity','Ville obligatoire.');
+      }
+    }
     else if(S.content.form.needsCompany){
       if(!c&&!S.coManual){f('coQ','Saisissez le SIRET ou le SIREN de votre société, puis « Rechercher ».');}
       if(S.coManual){
@@ -1076,6 +1218,9 @@ function refreshBar(){
   $('barHint').textContent=m.length?('À compléter : '+m.slice(0,3).join(', ')+(m.length>3?'…':'')):(S.step===5?'Tout est prêt.':'');
 }
 function next(){
+  /* Autre pays : « Continuer » lance la vérification si elle n'a pas été
+     faite pour les numéros saisis, puis reprend. */
+  if(S.step===3&&S.content.form.needsCompany&&S.coCountry==='ET'&&etDef()&&!etVerified()&&!(S.et.res&&S.et.key===etKey())&&(val('etId').trim()||val('etVat').trim())){etVerify(next);return;}
   var m=missing(S.step);if(m.length){flagMissing(S.step);return;}
   if(S.step===2){
     if(!S.read.done){S.read.done=true;track('lecture_terminee',{vues:S.read.count,vuesReelles:S.read.realCount||0,total:S.read.total,declaree:!!S.read.declaree,duree:fmtDur(Date.now()-S.read.startedAt)});}
@@ -1083,7 +1228,8 @@ function next(){
   }
   if(S.step===3){
     track('representant_saisi',{nom:repFull(),qualite:qualite()},'rep:'+repFull()+qualite());
-    if(S.content.form.needsCompany&&S.coCountry==='CA'){var cc=currentCompany(),rr=caReg(cc.province);track('entreprise_manuelle',{nom:cc.name,siret:rr.label+' '+cc.registryNumber,pays:'Canada'},'ca:'+cc.registryNumber+cc.name);}
+    if(S.content.form.needsCompany&&S.coCountry==='ET'){var ce=currentCompany();track('entreprise_manuelle',{nom:ce.name,siret:shortReg(ce),pays:ce.countryLabel,tva:ce.vatNumber},'et:'+shortReg(ce)+ce.name);}
+    else if(S.content.form.needsCompany&&S.coCountry==='CA'){var cc=currentCompany(),rr=caReg(cc.province);track('entreprise_manuelle',{nom:cc.name,siret:rr.label+' '+cc.registryNumber,pays:'Canada'},'ca:'+cc.registryNumber+cc.name);}
     else if(S.coManual){var c=currentCompany();track('entreprise_manuelle',{nom:c.name,siret:c.siret},'man:'+c.siret);}
     saveDraft();refreshPlaceholders();go(4);return;
   }
@@ -1098,6 +1244,8 @@ function next(){
 }
 function back(){if(S.step>2)go(S.step-1);}
 function refreshPlaceholders(){
+  var hf=horsFr(currentCompany()),sl=document.querySelectorAll('[data-siret-lbl]');
+  for(var j=0;j<sl.length;j++)sl[j].style.display=hf?'none':'';
   var ps=document.querySelectorAll('[data-ph]');
   for(var i=0;i<ps.length;i++){var k=ps[i].getAttribute('data-ph');if(k==='date')continue;var v=phValue(k);if(v){ps[i].textContent=v;ps[i].className='ph ok';}}
 }
@@ -1224,7 +1372,7 @@ function formPayload(withSig){
   var c=currentCompany()||{};
   var texts={};S.content.form.texts.forEach(function(x){var e=$('tx_'+x.id);if(e)texts[x.id]=e.value.trim();});
   var p={
-    company:!S.content.form.needsCompany?null:(c.country==='CA'
+    company:!S.content.form.needsCompany?null:(S.coCountry==='ET'?etPayload():c.country==='CA'
       ?{country:'CA',name:c.name||'',legalFormLabel:c.legalFormLabel||'',province:c.province||'',registryNumber:c.registryNumber||'',gstNumber:c.gstNumber||'',qstNumber:c.qstNumber||'',address:c.address||{}}
       :{siren:c.siren||'',siret:c.siret||'',name:c.name||'',legalFormLabel:c.legalFormLabel||'',address:c.address||{}}),
     representative:{firstName:$('rFirst').value.trim(),lastName:$('rLast').value.trim(),qualite:$('rQual').value,qualiteAutre:$('rQualAutre').value.trim()},
@@ -1242,7 +1390,8 @@ function buildRecap(){
   var c=currentCompany()||{},h='';
   function row(k,v){h+='<div class="co-row"><span class="co-k">'+esc(k)+'</span><span class="co-v">'+esc(v||'—')+'</span></div>';}
   row('Contrat',S.content.templateName);
-  if(c.country==='CA'){var rc=caReg(c.province);row('Entreprise',c.name);row(rc.label,c.registryNumber);if(taxLine(c))row('Taxes',taxLine(c));row('Adresse',c.addressLine||addrLine(c.address));}
+  if(isEtr(c)){row('Entreprise',c.name);row('Pays',c.countryLabel);if(c.registryNumber)row(c.registryLabel,c.registryNumber);if(c.vatNumber)row('N° TVA',c.vatNumber);row('Adresse',c.addressLine||addrLine(c.address));}
+  else if(c.country==='CA'){var rc=caReg(c.province);row('Entreprise',c.name);row(rc.label,c.registryNumber);if(taxLine(c))row('Taxes',taxLine(c));row('Adresse',c.addressLine||addrLine(c.address));}
   else{row('Société',c.name);row('SIRET',fmtSiret(c.siret));row('Siège social',c.addressLine||addrLine(c.address));}
   row('Représentant',repFull()+(qualite()?', '+qualite():''));
   (S.content.form.conditions||[]).forEach(function(x){if(x.value)row('Condition',x.label);});
@@ -1340,6 +1489,7 @@ document.addEventListener('click',function(e){
   else if(a==='back')back();
   else if(a==='co-search')coSearch();
   else if(a==='co-country')setCountry(t.getAttribute('data-c'));
+  else if(a==='et-verif')etVerify();
   else if(a==='co-pick')coPick(+t.getAttribute('data-i'));
   else if(a==='co-change'){S.co=null;S.coManual=false;$('coResults').innerHTML='';renderCompany();try{$('coQ').focus();}catch(x){}}
   else if(a==='co-manual'){S.coManual=true;S.co=null;renderCompany();saveDraft();}
@@ -1356,9 +1506,10 @@ document.addEventListener('input',function(e){
   var id=e.target&&e.target.id;
   if(e.target&&e.target.classList&&e.target.classList.contains('bad'))clearFerr(e.target);
   if(id==='mSiret'){var d=e.target.value.replace(/\D/g,'');if(d.length===14&&!siretOk(d))ferr(e.target,'Ce SIRET n\'est pas valide : vérifiez les 14 chiffres (la clé de contrôle ne correspond pas).');}
-  if(id==='rFirst'||id==='rLast'||id==='rQualAutre'||id==='sigName'||id==='mName'||id==='mForm'||id==='mSiret'||id==='aL1'||id==='aL2'||id==='aCp'||id==='aCity'||/^ca(Name|Form|Num|Gst|Qst|L1|L2|Cp|City)$/.test(id||'')||(e.target.getAttribute&&e.target.getAttribute('data-tx'))){
+  if(id==='rFirst'||id==='rLast'||id==='rQualAutre'||id==='sigName'||id==='mName'||id==='mForm'||id==='mSiret'||id==='aL1'||id==='aL2'||id==='aCp'||id==='aCity'||/^ca(Name|Form|Num|Gst|Qst|L1|L2|Cp|City)$/.test(id||'')||/^et(PaysAutre|Id|Vat|Name|Form|L1|L2|Cp|City)$/.test(id||'')||(e.target.getAttribute&&e.target.getAttribute('data-tx'))){
     if(id==='aCp')e.target.value=e.target.value.replace(/\D/g,'').slice(0,5);
     if(id==='caNum')e.target.value=e.target.value.replace(/\D/g,'').slice(0,10);
+    if(id==='etId'||id==='etVat'||id==='etPaysAutre'){etRender();if(e.target.id!=='etPaysAutre')clearFerr($('etId'));}
     if(id==='sigName'){updTyped();var ok=fold(e.target.value)===fold(repFull());e.target.className='inp'+(e.target.value.length>3?(ok?' ok':' bad'):'');
       var er=$('sigNameErr');if(e.target.value.length>3&&!ok){er.textContent='Saisissez : '+repFull();show('sigNameErr');}else hide('sigNameErr');}
     refreshBar();
@@ -1366,7 +1517,8 @@ document.addEventListener('input',function(e){
   }
 });
 document.addEventListener('change',function(e){if(e.target&&e.target.id==='rQual'){clearFerr(e.target);show('rQualAutre',e.target.value==='Autre');refreshBar();saveDraft();}
-  if(e.target&&e.target.id==='caProv'){caProvUi();refreshBar();saveDraft();}});
+  if(e.target&&e.target.id==='caProv'){caProvUi();refreshBar();saveDraft();}
+  if(e.target&&e.target.id==='etPays'){clearFerr(e.target);etUi();saveDraft();}});
 $('coQ').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();coSearch();}});
 </script>
 </body>

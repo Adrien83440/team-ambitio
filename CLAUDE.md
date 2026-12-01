@@ -380,6 +380,18 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   fichier (Blob), jamais un lien `data:` (non téléchargé par tous les navigateurs). Ordre : PDF déjà sur la demande, sinon
   `GET /api/signature-pdf?id=` (binaire, lecture seule, droits = `sigAudienceOk` des règles : contrat `audience: 'admin'`
   servi aux admins seuls ; refus au-delà de 4 Mo), sinon lecture directe des morceaux `signed_pdf`. Toute fin s'annonce.
+- **Sociétés étrangères à la signature (01/12/2026, demande d'Adrien)** : `sign.html` propose 🇫🇷 France / 🇨🇦 Canada (parcours
+  inchangé) / 🌍 Autre pays. Règles : `api/_companyForeign.js` (45 pays + « Autre pays » saisi ; identifiant contrôlé par pays, avec clé :
+  NIF espagnol, BCE belge, IDE suisse, partita IVA, NIPC portugais ; formats ailleurs). UE et Monaco : TVA intracommunautaire OBLIGATOIRE,
+  vérifiée dans **VIES** (Commission européenne, sans clé) par l'action `company-etranger` de `api/sign-session.js` (bouton « Vérifier »,
+  ou au « Continuer ») puis revérifiée à la signature ; invalide → signature refusée (`VIES_BLOQUANT`, choix d'Adrien), VIES injoignable →
+  acceptée, le dossier de preuve le dit. VIES ne publie ni nom ni adresse pour l'Espagne et l'Allemagne (saisis), les publie ailleurs
+  (préremplis). Société : `country` = code ISO, `countryLabel`, `registryLabel/Number/Name`, `vatNumber`, `eu`, `tvaFrance` (Monaco),
+  `vies`, `address.countryCode`, `siret` vide. Lignes imprimées en UN endroit (`_companyLookup` : `shortRegistration` = ce que vaut
+  `{{siret}}` hors de France, « NIF B12345678 — Espagne », `registrationLine`, `countryName`, `taxLine`) ; le mot « SIRET » devant
+  `{{siret}}` est retiré à la composition (`sansMotSiret` de `_contract-render.js`, même règle dans sign.html) : AUCUN modèle en base
+  n'a été modifié. **Non fait (2e livraison validée par Adrien)** : facturation d'un client étranger — UE hors taxes avec autoliquidation,
+  hors UE article 259-1 du CGI ; aujourd'hui `_qonto-client.js` et `_billing-pdf.js` ne savent pas le faire (TVA française appliquée).
 - **Prélèvements rejetés → factures impayées (24/11/2026)** : `api/invoice-rejets.js`. Avant, seule la Cloud Function
   sur `paid_out` créait une facture : un rejet ne laissait aucune pièce pour le cabinet de recouvrement. Chaque prélèvement
   GoCardless `failed` / `customer_approval_denied` / `charged_back` (sans facture existante) crée un BROUILLON
