@@ -111,7 +111,7 @@ const TEXTES = {
   rattrapage_sms: '{{prenom}}, {{expert}} vous attend en visio : {{lien}} En cas d\'imprévu, {{expert}} vous appelle dans quelques minutes pour trouver un autre créneau.',
   // Repli du WhatsApp de la veille (numéro sans WhatsApp, envoi refusé).
   veille_sms: 'Bonsoir {{prenom}}, on se retrouve demain à {{heure}} en visio pour votre audit avec {{expert}}. Le lien est dans votre e-mail de confirmation. À demain ! Adrien & Emily',
-  deplacer_whatsapp: 'Bien noté {{prenom}}, merci de nous avoir prévenus. Nous vous recontactons aujourd\'hui pour trouver un nouveau créneau qui vous convient.',
+  deplacer_whatsapp: 'Bien noté {{prenom}}, merci de nous avoir prévenus. Nous vous recontactons {{quand}} pour trouver un nouveau créneau qui vous convient.',
 };
 
 /* ═══ Utilitaires ═══════════════════════════════════════════════════════ */
@@ -837,19 +837,46 @@ function etapesDues(o) {
 /* ═══ Réponse au WhatsApp de la veille ══════════════════════════════════ */
 
 const RE_OUI = /^\s*(?:(?:oui|ouais|yes|ok|okay|d'?accord|dac|parfait|top|super|tr[eè]s bien|c'?est (?:bon|not[eé]|parfait)|je (?:serai|suis) (?:bien )?(?:l[aà]|pr[eé]sente?)|je confirme|confirm[eé]e?|pr[eé]sente?|bien re[cç]u|avec plaisir)(?![a-zà-ÿ])|👍|✅|🙏|👌)/iu;
-const RE_DEPLACER = /(d[eé]placer|d[eé]caler|reporter|report|reprogram|emp[eê]ch|annul|indisponible|(pas|plus) (dispo|disponible|libre)|ne (pourrai|peux|serai|viendrai|viens) (pas|plus)|autre (cr[eé]neau|date|jour|heure)|changer)/i;
+/* Demande de report, dite par le prospect LUI-MÊME (03/12/2026). Avant,
+   « (pas|plus) dispo » ou « empêch » suffisaient, n'importe où dans le
+   message : « Claire n'est plus disponible ? … Je vous (re)confirme le
+   créneau » a reçu « nous vous recontactons pour un nouveau créneau », et
+   « Auriez-vous un empêchement ? » aurait été lu pareil. Seules comptent
+   désormais une action de report ou une indisponibilité à la 1re personne. */
+const RE_DEPLACER = /(d[eé]placer|d[eé]caler|reporter|reprogrammer|annuler|changer (?:de |le |la |l'|mon |notre )?(?:cr[eé]neau|date|heure|jour|horaire|rdv|rendez)|un autre (?:cr[eé]neau|date|jour|horaire|moment)|j'ai (?:un |eu un )?(?:petit |gros )?(?:emp[eê]chement|impr[eé]vu)|je (?:suis|serai) (?:finalement )?indisponible|je (?:ne )?(?:suis|serai) (?:finalement )?(?:pas|plus) (?:dispo|disponible|libre)|je ne (?:pourrai|peux|serai|viendrai|viens|vais pas pouvoir)(?: pas| plus)?|je n'(?:y )?(?:serai|arriverai|aurai) pas)/i;
+// Le prospect confirme quelque part dans son message : jamais de réponse
+// automatique de report, l'équipe lit.
+const RE_CONFIRME = /((?:je |j')?(?:vous )?(?:\(re\))?(?:re)?confirme|comme pr[eé]vu|[aà] demain|j'y serai|je serai (?:bien )?(?:l[aà]|pr[eé]sente?|au rendez|au rdv)|c'est (?:toujours )?(?:bon|ok) pour (?:moi|demain))/i;
+// Au-delà, un message dit plusieurs choses : l'équipe lit.
+const DEPLACER_MAX = 200;
 // Le moindre doute (négation, « mais », question) → on ne confirme pas.
 const RE_DOUTE = /\?|(^|[^a-zà-ÿ])(ne|pas|plus|non|mais|sauf|finalement|absente?|impossible|malheureusement|d[eé]sol[eé]e?)(?![a-zà-ÿ])|(^|[^a-zà-ÿ])n'/i;
 
+/* 'oui' (présence confirmée seule), 'deplacer' (accusé automatique + setter),
+   'autre' (setter seul, rien n'est envoyé ni confirmé). Dans le doute :
+   'autre'. Une réponse automatique fausse coûte plus qu'une alerte. */
 function lireReponse(texte, payload) {
-  const t = String(texte || '').replace(/[’`]/g, "'").trim();
+  const t = String(texte || '').replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
   const pl = String(payload || '').trim();
   const tout = (pl + ' ' + t).trim();
   if (!tout) return 'autre';
-  if (RE_DEPLACER.test(tout)) return 'deplacer';
+  if (RE_DEPLACER.test(tout)) {
+    return (!RE_CONFIRME.test(tout) && tout.length <= DEPLACER_MAX) ? 'deplacer' : 'autre';
+  }
   // Confirmer seulement une réponse courte et sans le moindre doute.
   if ((RE_OUI.test(t) || RE_OUI.test(pl)) && tout.length <= 60 && !RE_DOUTE.test(tout)) return 'oui';
   return 'autre';
+}
+
+/* Quand l'équipe rappelle, selon l'heure de Paris : jamais « aujourd'hui »
+   à 21 h. Avant 18 h (hors dimanche) → aujourd'hui ; samedi soir et
+   dimanche → lundi ; sinon → demain. */
+function quandRappel(now) {
+  const st = Dispo.parisStamp(new Date(now || Date.now()));
+  const jour = new Date(st.ymd + 'T12:00:00Z').getUTCDay(); // 0 = dimanche
+  if (jour !== 0 && st.min < 18 * 60) return 'aujourd\'hui';
+  if (jour === 6 || jour === 0) return 'lundi';
+  return 'demain';
 }
 
 /* Retrouve le RDV visé par une réponse WhatsApp : d'abord par le message
@@ -947,6 +974,7 @@ async function surReponseWhatsapp(o) {
       // (iframe authentifiée) : le prospect reçoit un accusé, le setter
       // reprend la main. Une seule réponse automatique par RDV.
       let envoye = false;
+      v.quand = quandRappel();
       if (!deja || deja.sens !== 'deplacer') {
         const texte = remplir(TEXTES.deplacer_whatsapp, v);
         if (!variableVide(TEXTES.deplacer_whatsapp, v)) {
@@ -955,7 +983,7 @@ async function surReponseWhatsapp(o) {
         }
       }
       await alerter(await destinatairesAlerte(b, 'setter'), { type: 'deplacer', leadId: b.leadId, leadName: leadName,
-        texte: '📅 ' + leadName + ' veut déplacer son RDV du ' + v.date + ' à ' + v.heure + ' : « ' + trace.texte + ' »' + (envoye ? ' — prévenu qu\'on le rappelle aujourd\'hui : à replanifier.' : ' — à replanifier.') });
+        texte: '📅 ' + leadName + ' veut déplacer son RDV du ' + v.date + ' à ' + v.heure + ' : « ' + trace.texte + ' »' + (envoye ? ' — prévenu qu\'on le rappelle ' + v.quand + ' : à replanifier.' : ' — à replanifier.') });
       return { traite: true, sens: sens, lienEnvoye: envoye };
     }
     await alerter(await destinatairesAlerte(b, 'setter'), { type: 'reponse', leadId: b.leadId, leadName: leadName,
@@ -1350,7 +1378,7 @@ module.exports = {
   lireConfig: lireConfig, passage: passage, envoyerTest: envoyerTest, apercuEmails: apercuEmails,
   surReponseWhatsapp: surReponseWhatsapp, lireModeleWhatsapp: lireModeleWhatsapp,
   // Exposés pour les tests
-  etapesDues: etapesDues, lireReponse: lireReponse, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
+  etapesDues: etapesDues, lireReponse: lireReponse, quandRappel: quandRappel, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
   variablesDe: variablesDe, remplir: remplir, variableVide: variableVide, heureLisible: heureLisible, dateLisible: dateLisible,
   telE164: telE164, estRdvDeTest: estRdvDeTest, emailConfirmation: emailConfirmation, emailValeur: emailValeur,
 };
