@@ -12,6 +12,21 @@ location.replace('/sandbox-frame.html?page=booking.html'+(q?'&'+q:'')+location.h
 document.write('<plaintext style="display:none">');})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>Réserver un rendez-vous — Adrien &amp; Emily</title>
+<!-- Aperçu du lien (03/12/2026) : image, titre et texte montrés par Messenger,
+     Instagram, WhatsApp, iMessage… quand le lien est collé dans un message.
+     Ces robots ne lancent pas le JavaScript : les balises sont donc les mêmes
+     pour toutes les consultations. -->
+<meta name="description" content="Choisissez le créneau qui vous convient pour échanger en visio avec notre équipe."/>
+<meta property="og:type" content="website"/>
+<meta property="og:site_name" content="Adrien &amp; Emily"/>
+<meta property="og:title" content="Réserver un rendez-vous — Adrien &amp; Emily"/>
+<meta property="og:description" content="Choisissez le créneau qui vous convient pour échanger en visio avec notre équipe."/>
+<meta property="og:image" content="https://team.alteore.com/media/booking/apercu-rdv.jpg"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<link rel="icon" type="image/png" href="/media/booking/icone-rdv.png"/>
+<link rel="apple-touch-icon" href="/media/booking/icone-rdv.png"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Figtree:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
@@ -70,6 +85,8 @@ body.bk-embed .bk-card{max-width:none;border:0;border-radius:0;box-shadow:none;g
 .bk-brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}
 .bk-brand-logo{width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#3b82f6 0%,#22d3ee 100%);display:flex;align-items:center;justify-content:center;font-family:var(--fh);font-size:13px;font-weight:800;letter-spacing:-.3px;color:var(--navy)}
 .bk-brand-name{font-family:var(--fh);font-size:16px;font-weight:800;color:var(--text)}
+.bk-i-icon{display:block;width:52px;height:52px;border-radius:14px;object-fit:cover;margin-bottom:12px;box-shadow:var(--shadow-sm)}
+body.bk-embed .bk-i-icon{display:none}
 .bk-i-title{font-family:var(--fh);font-size:22px;font-weight:800;letter-spacing:-.3px;line-height:1.2;color:var(--text)}
 .bk-i-meta{display:flex;flex-direction:column;gap:8px;margin:16px 0;font-size:14px;font-weight:500;color:var(--text2)}
 .bk-i-meta span{display:flex;align-items:center;gap:9px}
@@ -259,6 +276,7 @@ body.bk-embed .bk-panel-right{padding:4px 16px 16px}
   .bk-panel-left{border-right:0;background:transparent;padding:20px 18px 6px}
   .bk-brand{margin-bottom:14px}
   .bk-i-title{font-size:19px}
+  .bk-i-icon{width:40px;height:40px;border-radius:11px;margin-bottom:8px}
   .bk-i-meta{flex-direction:row;flex-wrap:wrap;gap:2px 12px;margin:6px 0 0;font-size:13px;color:var(--muted)}
   .bk-i-meta span{gap:5px}
   .bk-i-desc,.bk-i-pick{display:none}
@@ -645,10 +663,26 @@ function bkDateLong(ds) {
   var d = new Date(ds + 'T12:00:00');
   return JOURS_FR[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS_FR[d.getMonth()];
 }
+/* Nom de la consultation montré au PROSPECT (03/12/2026) : le nom entre
+   parenthèses à la fin (« … (claire) », « … (SetRS) ») sert à l'équipe à
+   distinguer les consultations, jamais au prospect — même règle que les
+   e-mails du parcours RDV (api/_parcoursRdv.js). Affichage seul : le RDV
+   enregistré garde le nom complet (typeLabel). */
+function bkPublicLabel(t) {
+  var l = String((t && t.label) || '');
+  return l.replace(/\s*\([^)]*\)\s*$/, '').trim() || l;
+}
+/* Image / icône de la consultation (Booking → Détails → « Image / Icône ») :
+   une image embarquée (data:image/…) seulement, jamais une adresse externe. */
+function bkTypeIcon(t) {
+  var src = String((t && t.image) || '');
+  if (!/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(src)) return '';
+  return '<img class="bk-i-icon" src="' + src + '" alt=""/>';
+}
 function updateInfoPanel() {
   var el = document.getElementById('infoPanel');
   if (!el) return;
-  var h = '<div class="bk-i-title">' + esc(S.selType ? S.selType.label : 'Réserver un rendez-vous') + '</div>';
+  var h = bkTypeIcon(S.selType) + '<div class="bk-i-title">' + esc(S.selType ? bkPublicLabel(S.selType) : 'Réserver un rendez-vous') + '</div>';
   var meta = '';
   if (S.selType && S.selType.duration) meta += '<span>⏱ ' + bkShownDuration(S.selType) + ' min</span>';
   if (bkLocLabel(S.selType)) meta += '<span>' + bkLocLabel(S.selType) + '</span>';
@@ -1186,7 +1220,7 @@ function renderTypeCards() {
     h += '<div class="bk-type-card" data-action="selectType" data-idx="' + i + '">';
     h += '<div class="bk-type-top">';
     h += '<span class="bk-type-dot" style="background:' + t.color + '"></span>';
-    h += '<span class="bk-type-name">' + esc(t.label) + '</span>';
+    h += '<span class="bk-type-name">' + esc(bkPublicLabel(t)) + '</span>';
     h += '<span class="bk-type-dur">' + bkShownDuration(t) + ' min</span>';
     h += '<span class="bk-arrow">→</span>';
     h += '</div>';
@@ -1860,7 +1894,7 @@ function renderSummary() {
   var el = document.getElementById('bookingSummary');
   var d = new Date(S.selDate + 'T12:00:00');
   var sub = [];
-  if (S.selType) sub.push(esc(S.selType.label));
+  if (S.selType) sub.push(esc(bkPublicLabel(S.selType)));
   if (S.selType) sub.push(bkShownDuration(S.selType) + ' min');
   if (S.selPerson) sub.push('avec ' + esc(S.selPerson.name));
   if (bkLocLabel(S.selType)) sub.push(bkLocLabel(S.selType));
@@ -2555,6 +2589,13 @@ function bkCreateBooking(booking) {
   });
 }
 
+function bkPhoneOk(raw) {
+  var v = String(raw || '').trim();
+  if (!/^\+?[0-9\s().\-\u00a0\u202f]+$/.test(v)) return false;
+  var n = v.replace(/[^0-9]/g, '').length;
+  return n >= 9 && n <= 15;
+}
+
 async function submitBooking() {
   var prenomEl = document.getElementById('fPrenom');
   var nomEl = document.getElementById('fNom');
@@ -2594,6 +2635,15 @@ async function submitBooking() {
        la définition du champ — qui peut être modifiée ou supprimée après
        coup dans le builder. */
     formAnswers.push({ id: f.id, label: f.label || f.id, type: f.type || 'text', value: val });
+  }
+
+  /* Téléphone (03/12/2026) : un numéro saisi par le prospect doit ressembler
+     à un numéro (9 à 15 chiffres, France ou étranger) — « 0 » ou « non »
+     passaient, et aucun rappel SMS / WhatsApp ne pouvait partir. Jamais pour
+     un RDV posé par l'équipe (le numéro vient alors de la fiche). */
+  if (formData.phone && !_agentMode && !_setterMode && !bkPhoneOk(formData.phone)) {
+    alert('Veuillez entrer un numéro de téléphone valide (exemple : 06 12 34 56 78).');
+    return;
   }
 
   var email = formData.email || '';
@@ -3254,7 +3304,7 @@ function showConfirmation(prenom, email, opts) {
   var dateFr = JOURS_FR[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS_FR[d.getMonth()];
 
   // Le prénom peut être vide si le champ nom a été rendu optionnel dans booking-admin.
-  var confirmHtml = 'Merci' + (prenom ? ' <strong>' + esc(prenom) + '</strong>' : '') + ' ! Votre rendez-vous <strong>' + esc(S.selType ? S.selType.label : '') + '</strong> avec <strong>' + esc(S.selPerson ? S.selPerson.name : '') + '</strong> est confirmé pour le <strong>' + dateFr + '</strong> à <strong>' + S.selTime + '</strong>.';
+  var confirmHtml = 'Merci' + (prenom ? ' <strong>' + esc(prenom) + '</strong>' : '') + ' ! Votre rendez-vous <strong>' + esc(S.selType ? bkPublicLabel(S.selType) : '') + '</strong> avec <strong>' + esc(S.selPerson ? S.selPerson.name : '') + '</strong> est confirmé pour le <strong>' + dateFr + '</strong> à <strong>' + S.selTime + '</strong>.';
 
   // Location / Meet link
   if (S.selType && S.selType.location) {
