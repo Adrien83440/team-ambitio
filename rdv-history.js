@@ -124,6 +124,9 @@
       if (b.setterLinkSlug) return 'le prospect' + (b.bookedByName ? ' (lien de ' + b.bookedByName + ')' : '');
       return b.bookedByName ? b.bookedByName : 'un setter';
     }
+    /* Setting IA (03/12/2026) : règle unique StatsCore.settingIA. */
+    var ia = (window.StatsCore && window.StatsCore.settingIA) ? window.StatsCore.settingIA(b) : null;
+    if (ia) return 'le prospect, via le setting IA' + (ia.canal ? ' (' + ia.canal + ')' : '');
     return 'le prospect';
   }
   /* Qui a replanifié `prev` vers son remplaçant. */

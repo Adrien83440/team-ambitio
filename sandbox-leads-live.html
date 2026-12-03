@@ -2303,7 +2303,7 @@ function processPopupQueue() {
   h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Nom</span><span class="ld-popup-field-val">' + escHtml(lead.nom) + '</span></div>';
   if (lead.telephone) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Téléphone</span><span class="ld-popup-field-val">' + escHtml(lead.telephone) + '</span></div>';
   if (lead.email) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Email</span><span class="ld-popup-field-val">' + escHtml(lead.email) + '</span></div>';
-  if (lead.utm) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Source</span><span class="ld-popup-field-val">' + escHtml(decodeUtm(lead.utm)) + '</span></div>';
+  if (lead.utm || l2SettingIA(lead)) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Source</span><span class="ld-popup-field-val">' + escHtml(l2SourceTxt(lead)) + '</span></div>';
   var _lt = landingTunnelOf(lead);
   if (_lt) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">🧭 Tunnel</span><span class="ld-popup-field-val">' + escHtml(_lt.label) + '</span></div>';
   if (lead.secteur) h += '<div class="ld-popup-field"><span class="ld-popup-field-label">Secteur</span><span class="ld-popup-field-val">' + escHtml(lead.secteur) + '</span></div>';
@@ -5044,7 +5044,7 @@ function renderCard(l) {
     h += '<div class="ld-card-avatar" style="background:var(--bg4);color:var(--muted)">?</div>';
   }
   h += '<div class="ld-card-info">';
-  h += '<div class="ld-card-name">' + escHtml(l.nom || '—') + l2AiBadgeHTML(l) + ldAgCardChip(l) + '<span class="l2ago">' + ago + '</span></div>';
+  h += '<div class="ld-card-name">' + escHtml(l.nom || '—') + l2AiBadgeHTML(l) + l2IaChip(l) + ldAgCardChip(l) + '<span class="l2ago">' + ago + '</span></div>';
   /* Présence au RDV : en tête des étiquettes (ligne qui passe à la ligne),
      jamais sur la ligne du nom, qui tronque ce qui dépasse. */
   h += '<div class="ld-card-meta">' + ldPresCardChip(l) + renderLeadTags(l, true) + '</div>';
@@ -5336,6 +5336,23 @@ function l2SetterInfo(l) {
    Élodie) : on le désigne ici, UNE fois. Écriture write-once (transaction +
    rules setterUnchanged) — ensuite la ligne devient « 🎯 Setter 🔒 » et porte
    la commission Setting au close (la fiche prime sur le poseur du RDV). */
+/* ═══ SETTING IA (03/12/2026, demande d'Adrien) ═══
+   Fiche venue du setting écrit mené par l'agent IA : règle UNIQUE
+   StatsCore.settingIA (stats-core.js). Affichage seul, rien n'est écrit. */
+function l2SettingIA(l) {
+  return (l && window.StatsCore && window.StatsCore.settingIA) ? window.StatsCore.settingIA(l) : null;
+}
+function l2IaChip(l) {
+  var ia = l2SettingIA(l);
+  if (!ia || (l && l.setterSlug)) return '';
+  return '<span title="' + escAttr(ia.libelle + ' : setting fait par l\u2019agent IA') + '" style="flex:none;font-size:12px">🤖</span>';
+}
+function l2SourceTxt(l) {
+  var utm = (l && l.utm) ? decodeUtm(l.utm) : '';
+  var ia = l2SettingIA(l);
+  if (!ia) return utm;
+  return '🤖 ' + ia.libelle + ((utm && utm !== 'Booking direct' && utm !== (l.sourceDetail || '')) ? ' — ' + utm : '');
+}
 function l2SetterCandidates() {
   var out = [];
   Object.keys(SETTERS).forEach(function (slug) {
@@ -5352,10 +5369,14 @@ function l2SetterPickHtml(l, id) {
   if (!cands.length || !id) return '';
   var me = (typeof getCurrentVoiceUser === 'function') ? getCurrentVoiceUser() : null;
   var meSlug = me ? me.slug : '';
-  var rdvPose = !!(l && (l.status === 'rdv_pose' || l.stage === 'set' || l.lastBookingId));
+  var ia = l2SettingIA(l);
+  /* Setting IA : jamais de bandeau orange ni de nom présélectionné (un clic
+     de trop verrouillerait un setter humain à tort). */
+  var rdvPose = !ia && !!(l && (l.status === 'rdv_pose' || l.stage === 'set' || l.lastBookingId));
+  if (ia) meSlug = '';
   var h = '<div class="ld-detail-row" data-setter-pick="' + escAttr(id) + '"' + (rdvPose ? ' style="background:rgba(251,146,60,.10);border:1px solid rgba(251,146,60,.35);border-radius:8px;padding:6px 8px"' : '') + '>';
-  h += '<span class="ld-detail-label">🎯 Setter</span><span class="ld-detail-val" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">';
-  h += '<select class="ld-detail-select" data-setter-pick-select="' + escAttr(id) + '" style="flex:1;min-width:130px"><option value="">— Qui a fait le setting ? —</option>';
+  h += '<span class="ld-detail-label">' + (ia ? '↳ Setter humain' : '🎯 Setter') + '</span><span class="ld-detail-val" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">';
+  h += '<select class="ld-detail-select" data-setter-pick-select="' + escAttr(id) + '" style="flex:1;min-width:130px"><option value="">' + (ia ? '— Aucun (setting IA) —' : '— Qui a fait le setting ? —') + '</option>';
   cands.forEach(function (c) {
     h += '<option value="' + escAttr(c.slug) + '"' + (c.slug === meSlug ? ' selected' : '') + '>' + escHtml(c.name) + (c.role === 'setter_ecrit' ? ' · écrit' : '') + '</option>';
   });
@@ -5403,7 +5424,18 @@ function l2LockSetter(leadId, slug, btn) {
 }
 function l2SetterRowHtml(l, mode, id) {
   var s = l2SetterInfo(l);
-  if (!s) return (mode === 'detail') ? l2SetterPickHtml(l, id) : '';
+  if (!s) {
+    var ia = l2SettingIA(l);
+    if (!ia) return (mode === 'detail') ? l2SetterPickHtml(l, id) : '';
+    var iaVal = '<strong style="color:#14b8a6">🤖 ' + escHtml(ia.libelle) + '</strong> <span style="color:var(--muted);font-size:11px">· agent IA, pas de commission Setting</span>';
+    if (mode === 'popup') {
+      return '<div class="ld-popup-field"><span class="ld-popup-field-label">🎯 Setter</span><span class="ld-popup-field-val">' + iaVal + '</span></div>';
+    }
+    var iaRow = '<div class="ld-detail-row"><span class="ld-detail-label">🎯 Setter</span><span class="ld-detail-val">' + iaVal + '</span></div>';
+    /* Un admin peut encore désigner un setter humain (l'IA n'a fait que relayer). */
+    if (mode === 'detail' && window._currentRole === 'admin') iaRow += l2SetterPickHtml(l, id);
+    return iaRow;
+  }
   var val = '<strong style="color:' + s.color + '">' + escHtml(s.name) + '</strong>';
   if (s.ecrit) val += ' <span style="color:var(--muted);font-size:11px">· setting écrit</span>';
   if (s.at) val += ' <span style="color:var(--muted);font-size:11px">· depuis le ' + escHtml(formatDateTimeFr(s.at)) + '</span>';
@@ -5429,7 +5461,7 @@ function l2SegInfos(l, id) {
   if (l.nom) h += '<div class="ld-detail-row"><span class="ld-detail-label">Nom</span><span class="ld-detail-val">' + escHtml(l.nom) + '</span></div>';
   if (l.telephone) h += '<div class="ld-detail-row"><span class="ld-detail-label">Téléphone</span><span class="ld-detail-val"><a href="#" data-action="dialerCall" data-phone="' + normalizeTel(l.telephone).replace(/\s/g, '') + '" data-lead-id="' + id + '" data-name="' + escAttr(l.nom || '') + '" title="Appeler via Ringover">' + escHtml(normalizeTel(l.telephone)) + '</a></span></div>';
   if (l.email) h += '<div class="ld-detail-row"><span class="ld-detail-label">Email</span><span class="ld-detail-val"><a href="mailto:' + escHtml(l.email) + '">' + escHtml(l.email) + '</a></span></div>';
-  if (l.utm) h += '<div class="ld-detail-row"><span class="ld-detail-label">UTM / Source</span><span class="ld-detail-val">' + escHtml(decodeUtm(l.utm)) + '</span></div>';
+  if (l.utm || l2SettingIA(l)) h += '<div class="ld-detail-row"><span class="ld-detail-label">UTM / Source</span><span class="ld-detail-val">' + escHtml(l2SourceTxt(l)) + '</span></div>';
   if (landingTunnelOf(l)) h += '<div class="ld-detail-row"><span class="ld-detail-label">🧭 Tunnel</span><span class="ld-detail-val">' + landingTunnelHtml(l) + '</span></div>';
   if (l.secteur) h += '<div class="ld-detail-row"><span class="ld-detail-label">Secteur</span><span class="ld-detail-val">' + escHtml(l.secteur) + '</span></div>';
   if (l.ca) h += '<div class="ld-detail-row"><span class="ld-detail-label">CA actuel</span><span class="ld-detail-val">' + escHtml(l.ca) + '</span></div>';

@@ -227,6 +227,30 @@
      ni posé par un setter. */
   function estRdvPris(cls) { return cls === 'self' || cls === 'setter'; }
 
+  /* ═══ SETTING IA (03/12/2026, demande d'Adrien) ═══
+     Le setting écrit Instagram / Facebook est mené par l'agent IA : aucun
+     setter humain, aucune commission Setting. LA marque = utm_medium
+     'setting_ecrit', portée par le lien que l'agent envoie, ou forcée par
+     booking.html quand la consultation est cochée « Setting IA » (settingIA du
+     type). Accepte un RDV (landing.attribution) ou une fiche (attributionLast,
+     puis attributionFirst) : le premier bloc qui porte un utm_medium décide.
+     Renvoie null, ou { canal, libelle } — aucune page ne recode ce test.
+     La classe du RDV ne change pas (Self Booking sur le lien public). */
+  var MEDIUM_SETTING_IA = 'setting_ecrit';
+  function settingIA(x) {
+    x = x || {};
+    var blocs = [x.landing && x.landing.attribution, x.attributionLast, x.attributionFirst];
+    for (var i = 0; i < blocs.length; i++) {
+      var a = blocs[i];
+      if (!a || typeof a !== 'object' || !a.utm_medium) continue;
+      if (String(a.utm_medium).toLowerCase() !== MEDIUM_SETTING_IA) return null;
+      var src = String(a.utm_source || '').toLowerCase();
+      var canal = /insta|^ig(_|$)/.test(src) ? 'Instagram' : (/facebook|messenger|^fb(_|$)/.test(src) ? 'Facebook' : '');
+      return { canal: canal, libelle: 'Setting IA' + (canal ? ' \u00b7 ' + canal : '') };
+    }
+    return null;
+  }
+
   /* ══════════════════════════════════════════════════════════════════════
      3. ÉTAT D'UN RDV — un seul état par RDV
      ══════════════════════════════════════════════════════════════════════
@@ -1033,6 +1057,7 @@
     debutMs: debutMs, finMs: finMs, estPasse: estPasse, toDate: toDate, pad2: pad2,
     /* Classe d'un RDV */
     classifyBooking: classifyBooking, CLASSES: CLASSES, estRdvVente: estRdvVente, estRdvPris: estRdvPris,
+    settingIA: settingIA, MEDIUM_SETTING_IA: MEDIUM_SETTING_IA,
     /* État d'un RDV */
     PRESENT: PRESENT, PITCHE: PITCHE, ETATS: ETATS, DETAILS: DETAILS,
     resultat: resultat, etat: etat, detail: detail, libelle: libelle,

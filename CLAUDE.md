@@ -919,6 +919,16 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   que les Self-Booking automatiques sans preuve). Barre du programme bonus : calée sur l'échelle des paliers (centre de chaque colonne),
   plus de remise à zéro à chaque palier.
 
+- **Setting IA (03/12/2026, demande d'Adrien)** : un RDV ou une fiche venus du setting écrit mené par l'agent IA se reconnaissent par UNE
+  règle, `StatsCore.settingIA(rdvOuFiche)` (`stats-core.js` ; `utm_medium: 'setting_ecrit'` lu sur `bookings.landing.attribution`, puis
+  `leads.attributionLast`, puis `attributionFirst` — le premier bloc qui porte un `utm_medium` décide ; renvoie `{ canal, libelle }`). La marque
+  vient du lien de l'agent, ou de la case « 🤖 Setting IA » d'une consultation (Booking, `_types[].settingIA`) : `booking.html` force alors
+  `utm_medium` sur tout RDV que le prospect y prend lui-même (jamais un RDV posé par l'équipe ni un lien attribué à un setter humain).
+  Leads Live : ligne Setter « 🤖 Setting IA · Facebook — pas de commission Setting » (plus de bandeau orange ; seul un admin peut encore
+  désigner un setter humain, sans nom présélectionné), Source « 🤖 Setting IA · … », pastille 🤖 sur la carte, historique des RDV « via le
+  setting IA ». Affichage seul : aucune écriture, la classe du RDV ne change pas (Self Booking sur le lien public). Non traité : une
+  catégorie « Setting IA » à part dans Set NB / Close SB / funnel.
+
 - **Contrôle des closings et des settings (30/11/2026, demande d'Adrien)** : en haut de `sales-commissions.html` (vue liste, admins seuls),
   `commissions-controle.js` : UN close du mois par ligne (`FunnelCore.loadCloses`, jamais recodé), rapproché des lignes de commission par
   `dealKey` (`{bookingId}_closing|_setting`, `lead_{id}_…` ; mois affiché et voisins). Règle de lecture `analyser` (fonction pure) : ligne en

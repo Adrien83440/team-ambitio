@@ -2791,6 +2791,19 @@ async function submitBooking() {
      onBookingCreated prend alors sa branche « lead existant ». Uniquement
      pour un RDV public porteur d'une provenance ; fail-open comme le lien
      setter (le RDV part quand même, la fiche bk_<id> est créée comme avant). */
+  /* ── CONSULTATION « SETTING IA » (03/12/2026, demande d'Adrien) ──────────
+     Consultation cochée « Setting IA » dans booking-admin (type.settingIA) :
+     tout RDV que le prospect y prend lui-même porte la marque du setting IA
+     (utm_medium 'setting_ecrit', lue partout par StatsCore.settingIA), même si
+     le lien a été recopié sans ses paramètres. Jamais pour un RDV posé par
+     l'équipe, ni sur un lien attribué à un setter humain (il prime). */
+  if (S.selType && S.selType.settingIA === true && !S.selType.attributedSetterSlug
+      && !_agentMode && !_setterMode && !_rescheduleOld && booking.isCoaching !== true) {
+    if (!_landing) _landing = { page: '', variant: '', attribution: null, pageUrl: '' };
+    if (!_landing.attribution) _landing.attribution = {};
+    _landing.attribution.utm_medium = 'setting_ecrit';
+    if (!_landing.attribution.utm_source) _landing.attribution.utm_source = 'setting_ia';
+  }
   var _hasLanding = !!(_landing && (_landing.page || _landing.attribution));
   if (_hasLanding && !_agentMode && !_rescheduleOld && booking.isCoaching !== true) {
     booking.landing = { page: _landing.page || null, variant: _landing.variant || null };
