@@ -929,6 +929,14 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   setting IA ». Affichage seul : aucune écriture, la classe du RDV ne change pas (Self Booking sur le lien public). Non traité : une
   catégorie « Setting IA » à part dans Set NB / Close SB / funnel.
 
+- **Page de réservation publique (03/12/2026, demande d'Adrien)** : `booking.html` montre au prospect le nom de la consultation SANS
+  le nom entre parenthèses de la fin (`bkPublicLabel` : « … (claire) » sert à l'équipe ; le RDV garde `typeLabel` complet, même règle que
+  les e-mails du parcours RDV), affiche l'« Image / Icône » de la consultation au-dessus du titre (`bkTypeIcon`, image embarquée seulement,
+  masquée en mode intégré) et refuse un téléphone qui n'en est pas un (`bkPhoneOk`, 9 à 15 chiffres ; jamais pour un RDV posé par l'équipe).
+  Aperçu du lien collé dans un message : balises `og:*` FIXES (les robots ne lancent pas le JavaScript, donc les mêmes pour toutes les
+  consultations), image `media/booking/apercu-rdv.jpg`, icône d'onglet `media/booking/icone-rdv.png`. Non traité : un aperçu propre à
+  chaque consultation (il faudrait une page rendue côté serveur).
+
 - **Contrôle des closings et des settings (30/11/2026, demande d'Adrien)** : en haut de `sales-commissions.html` (vue liste, admins seuls),
   `commissions-controle.js` : UN close du mois par ligne (`FunnelCore.loadCloses`, jamais recodé), rapproché des lignes de commission par
   `dealKey` (`{bookingId}_closing|_setting`, `lead_{id}_…` ; mois affiché et voisins). Règle de lecture `analyser` (fonction pure) : ligne en
