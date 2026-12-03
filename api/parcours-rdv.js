@@ -186,7 +186,7 @@ async function actionner(body, par, res) {
       return;
     }
     if (action === 'test') {
-      const r = await P.envoyerTest({ quoi: String(body.quoi || ''), membre: String(body.membre || 'adrien'), email: body.email || null, expert: body.expert || null });
+      const r = await P.envoyerTest({ quoi: String(body.quoi || ''), membre: String(body.membre || 'adrien'), email: body.email || null, expert: body.expert || null, ancien: body.ancien || null });
       res.status(200).json(r);
       return;
     }

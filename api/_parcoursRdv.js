@@ -146,6 +146,27 @@ function prenomDe(nom) {
   return t[0] || '';
 }
 
+/* RDV repris d'un membre parti (api/member-transfer.js → bookings.transfertMembre) :
+   le prospect a réservé avec Claire, le rappel de la veille signe Anthony.
+   Sans un mot, il croit à une erreur ou à un changement de dernière minute
+   (cas réel du 02/12/2026). Prénom de l'ancien membre si différent, sinon null. */
+function prenomAncien(b, v) {
+  const tm = (b && b.transfertMembre) || null;
+  if (!tm || !tm.deNom) return null;
+  // Premier mot qui commence par une lettre (une fiche peut commencer par un emoji).
+  const mot = String(tm.deNom).trim().split(/\s+/).find(function (x) { return /^[A-Za-zÀ-ÿ]/.test(x); }) || '';
+  if (!mot || mot.toLowerCase() === String((v && v.expert) || '').trim().toLowerCase()) return null;
+  return mot;
+}
+/* « Anthony (je prends le relais de Claire) » dans le WhatsApp de la veille
+   (« c'est {{2}} de l'équipe… », 1re personne) ; « Anthony (qui prend le
+   relais de Claire) » dans le SMS de repli (« votre audit avec {{expert}} »). */
+function expertAvecRelais(b, v, personne) {
+  const ancien = prenomAncien(b, v);
+  if (!ancien || !v.expert) return v.expert;
+  return v.expert + (personne === 1 ? ' (je prends le relais de ' : ' (qui prend le relais de ') + ancien + ')';
+}
+
 /* « mardi 25 novembre » — sans année, comme à l'oral. Midi UTC : le
    changement d'heure ne fait jamais basculer d'un jour. */
 function dateLisible(ymd) {
@@ -1050,14 +1071,17 @@ async function executerEtape(etape, it, ctx) {
     manque = variableVide(modele, v) || (telE164(p.telephone || p.tel) ? null : 'telephone');
     // Dans un SMS, le lien est toujours le lien court (créé au moment d'envoyer).
     const avecLien = modele.indexOf('{{lien}}') >= 0 && !!v.lien;
+    // SMS de la veille : même mot de relais que le WhatsApp qu'il remplace.
+    const vBase = etape === 'sms_veille' ? Object.assign({}, v, { expert: expertAvecRelais(b, v, 3) }) : v;
     envoi = async function () {
-      const vSms = avecLien ? Object.assign({}, v, { lien: await lienCourt(it) }) : v;
+      const vSms = avecLien ? Object.assign({}, vBase, { lien: await lienCourt(it) }) : vBase;
       return envoyerSms(p.telephone || p.tel, remplir(modele, vSms), (cfg.sms || {}).expediteur || 'adrienemily');
     };
   } else if (etape === 'wa_veille') {
     const mod = await lireModeleWhatsapp(cfg, ctx.cache);
     if (!mod.ok) { ligne.resultat = 'modele_inutilisable'; ligne.erreur = mod.erreur; return ligne; }
-    const params = cfg.whatsapp.variables.map(function (k) { return v[k]; });
+    const vWa = Object.assign({}, v, { expert: expertAvecRelais(b, v, 1) });
+    const params = cfg.whatsapp.variables.map(function (k) { return vWa[k]; });
     const iVide = params.findIndex(function (x) { return x == null || String(x).trim() === ''; });
     manque = iVide >= 0 ? cfg.whatsapp.variables[iVide] : (WA.normaliserNumero(p.telephone || p.tel) ? null : 'telephone');
     ligne.params = params;
@@ -1345,6 +1369,8 @@ async function envoyerTest(o) {
     displayDuration: 45, meetLink: 'https://meet.google.com/abc-defg-hij',
     prospect: { prenom: String(m.shortName || m.fullName || 'Adrien').split(' ')[0], nom: 'Test', telephone: tel, email: email },
   };
+  // Essai d'un RDV repris d'un membre parti : o.ancien = son prénom.
+  if (o.ancien) b.transfertMembre = { deNom: String(o.ancien) };
   const v = variablesDe(b, null);
   const quoi = o.quoi;
   let r;
@@ -1356,7 +1382,8 @@ async function envoyerTest(o) {
   else if (quoi === 'wa_veille') {
     const mod = await lireModeleWhatsapp(cfg, {});
     if (!mod.ok) return { ok: false, erreur: mod.erreur, modele: mod };
-    const params = cfg.whatsapp.variables.map(function (k) { return v[k]; });
+    const vWa = Object.assign({}, v, { expert: expertAvecRelais(b, v, 1) });
+    const params = cfg.whatsapp.variables.map(function (k) { return vWa[k]; });
     const w = await WA.envoyerModele({ to: tel, template: mod.nom, langue: mod.langue || cfg.whatsapp.langue, params: params, contexte: { type: 'parcours_rdv_test' } });
     r = { ok: w.ok, canal: 'whatsapp', id: w.wamid, erreur: w.erreur, params: params, modele: mod };
   } else return { ok: false, erreur: 'etape_inconnue' };
@@ -1378,7 +1405,7 @@ module.exports = {
   lireConfig: lireConfig, passage: passage, envoyerTest: envoyerTest, apercuEmails: apercuEmails,
   surReponseWhatsapp: surReponseWhatsapp, lireModeleWhatsapp: lireModeleWhatsapp,
   // Exposés pour les tests
-  etapesDues: etapesDues, lireReponse: lireReponse, quandRappel: quandRappel, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
+  etapesDues: etapesDues, lireReponse: lireReponse, quandRappel: quandRappel, expertAvecRelais: expertAvecRelais, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
   variablesDe: variablesDe, remplir: remplir, variableVide: variableVide, heureLisible: heureLisible, dateLisible: dateLisible,
   telE164: telE164, estRdvDeTest: estRdvDeTest, emailConfirmation: emailConfirmation, emailValeur: emailValeur,
 };

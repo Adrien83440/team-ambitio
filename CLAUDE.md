@@ -982,7 +982,7 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `api/_parcoursRdv.js`, cron `api/parcours-rdv.js` (*/5) : ① e-mail de confirmation soigné (rien à préparer)
   ② SMS court ③ e-mail de valeur si le RDV est à > 36 h ④ WhatsApp `rappel_rdv_closing` la veille 18 h–21 h
   (variables prénom, prénom du CLOSER, heure ; « OUI » → `presenceConfirmed` + `rdv_confirmations` automatiques,
-  « déplacer » / réponse ambiguë → alerte setter, `whatsapp-webhook.js` → `surReponseWhatsapp`) ⑤ SMS + lien
+  « déplacer » / réponse ambiguë → alerte setter, `whatsapp-webhook.js` → `surReponseWhatsapp`) — **lecture des réponses (03/12/2026, après une erreur réelle)** : report reconnu SEULEMENT s'il vient du prospect (action de report ou indisponibilité à la 1re personne ; « Claire n'est plus disponible ? » ne compte pas), jamais d'accusé automatique si le message confirme quelque part ou dépasse 200 caractères (setter alerté, rien envoyé) ; l'accusé dit aujourd'hui / demain / lundi selon l'heure de Paris (`quandRappel`). RDV repris d'un membre parti (`bookings.transfertMembre`) : la veille, `{{2}}` devient « Anthony (je prends le relais de Claire) » (`expertAvecRelais`, même mot dans le SMS de repli) ⑤ SMS + lien
   COURT (`https://team.alteore.com/m/{code}`, 6 caractères, demande d'Adrien du 27/11/2026 : `lienCourt` de `_parcoursRdv.js`, code gardé dans `meet_codes/{code}` et `bookings.parcoursRdv.lienCourt`, ouvert par `api/meet-link.js` ; les e-mails gardent le lien suivi long)
   1 h avant ⑥ rattrapage +5 à +15 min si l'API Meet dit le prospect ABSENT (illisible → rien), SMS + alerte closer
   (cloche `inbox_notifications`). Consultations concernées : `booking_config/_types[].notifications.parcoursRdv`
