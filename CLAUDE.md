@@ -515,6 +515,15 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   par heure) ; `heureDebut` – `heureFin` (9 h – 22 h Paris) ; `plafondJour` (120). Un message arrivé pendant l'intervalle est noté
   `enAttente` dans `setting_reveil_etat/courant` (Admin SDK seul) et pris par le cron (*/5), qui ne fait rien sans message en attente.
   Un appel en échec ne fait jamais échouer le webhook. Chaque réveil consomme de l'abonnement Claude d'Adrien.
+- **Corriger un WhatsApp (03/12/2026, demande d'Adrien)** : l'API de Meta ne modifie ni ne supprime un message parti (la
+  modification 15 min n'existe que dans l'appli). `whatsapp-differe.js` (ES5, partagé par `whatsapp-lead.js`, `whatsapp.html`,
+  `inbox-widget.js`, chargé à la demande) : (A) un TEXTE tapé à la main attend 10 s dans un bandeau posé sur `<body>` (Modifier /
+  Annuler / Envoyer maintenant) ; page fermée ou onglet quitté → il part aussitôt (`fetch keepalive`, jeton pris au départ), jamais
+  perdu ; pièces jointes et modèles partent tout de suite. (B) « ✏️ Corriger » 15 min sur un texte parti à la main
+  (`contexte.type === 'reponse'`) : `api/whatsapp-send.js` champ `corrige` → nouveau message « ✏️ Correction : … » en RÉPONSE CITÉE
+  (`context.message_id`, option `repondreA` d'`envoyerTexte`) ; refusé (409) si l'original est un envoi automatique, un fichier, un
+  modèle, en échec, déjà corrigé ou a plus de 20 min. Traces `corrigePar` / `corrigeA` sur l'original, `corrige` / `texteCorrige`
+  sur la correction. Les envois automatiques (parcours RDV, relances) ne sont pas concernés.
 - **Dialer** : `sales-dialer.html/.css/.js`, `dialer-bridge.js`, `api/dialer-*.js` —
   visible **uniquement** pour les rôles `sales` et `admin`, **jamais** pour `coach`
 - **AlteoForms** : `alteoforms.html` (builder), `alteoforms-render.html` (rendu public),

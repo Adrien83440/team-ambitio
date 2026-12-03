@@ -367,6 +367,7 @@
         h += '<div class="wal-b ' + (out ? 'out' : 'in') + '">' + media + esc(corps) + motif
            +   '<div class="wal-m' + (ko ? ' ko' : '') + '">' + heure(m.at)
            +     (out ? ' ' + coches(m.statut) : '') + '</div>'
+           +   ((out && window.WaDiffere) ? WaDiffere.boutonCorriger(m) : '')
            + '</div>';
       });
     }
@@ -375,7 +376,14 @@
     h += rendreComposeur(id, E, ouverte);
     h += '<div class="wal-err" data-wal-err="' + id + '" style="display:none"></div></div>';
 
+    /* Un accusé de lecture repeint tout : le texte en cours de frappe (ou de
+       correction) ne doit pas disparaître pour autant. */
+    var taAvant = E.mount.querySelector('[data-wal-txt="' + id + '"]');
+    var garde = taAvant ? taAvant.value : '';
+    var avaitFocus = !!(taAvant && document.activeElement === taAvant);
     E.mount.innerHTML = h;
+    var taApres = E.mount.querySelector('[data-wal-txt="' + id + '"]');
+    if (taApres && garde) { taApres.value = garde; if (avaitFocus) taApres.focus(); }
     var fil = E.mount.querySelector('[data-wal-fil="' + id + '"]');
     if (fil) fil.scrollTop = fil.scrollHeight;
   }
@@ -432,7 +440,8 @@
     }
 
     /* Fenêtre ouverte : saisie libre et pièce jointe. */
-    return '<textarea data-wal-txt="' + id + '" placeholder="Message WhatsApp…"></textarea>'
+    return ((E.correction && window.WaDiffere) ? WaDiffere.bandeauCorrection(E.correction) : '')
+         + '<textarea data-wal-txt="' + id + '" placeholder="Message WhatsApp…"></textarea>'
          + '<div class="wal-foot">'
          +   '<label class="wal-clip">📎 Fichier'
          +     '<input type="file" data-wal-file="' + id + '" accept="image/jpeg,image/png,image/webp,application/pdf">'
@@ -474,6 +483,37 @@
     var txt = ta ? ta.value.trim() : '';
     var f = (fi && fi.files && fi.files[0]) ? fi.files[0] : null;
     if (!txt && !f) return;
+
+    /* Texte seul : délai d'annulation de 10 s (whatsapp-differe.js). */
+    if (E.correction && f) { erreur(id, 'Une correction est un texte seul : retire la pièce jointe.'); return; }
+    if (!f && window.WaDiffere) {
+      var corpsD = { numero: E.numero, texte: txt };
+      var corr = E.correction;
+      if (corr) corpsD.corrige = corr.wamid;
+      E.correction = null;
+      if (ta) ta.value = '';
+      if (corr) rendre(id);
+      var remettre = function (corps) {
+        var E2 = ETATS[id];
+        if (!E2 || !E2.mount || !E2.mount.isConnected) return;
+        E2.correction = corps.corrige ? corr : null;
+        rendre(id);
+        var t2 = E2.mount.querySelector('[data-wal-txt="' + id + '"]');
+        if (t2) { t2.value = corps.texte; t2.focus(); }
+      };
+      WaDiffere.planifier(corpsD, {
+        nom: prenomDe((E.infos && E.infos.nom) || (E.conv && E.conv.nomLead) || ''),
+        jeton: jeton,
+        restituer: remettre,
+        surResultat: function (d, corps) {
+          if (d && d.ok) return;
+          remettre(corps);
+          var mc = WaDiffere.motifCorrection(d && d.erreur);
+          erreur(id, mc || ('Envoi refusé : ' + ((d && (d.detail || d.erreur)) || 'erreur inconnue')));
+        }
+      });
+      return;
+    }
 
     E.envoi = true;
     var btn = E.mount.querySelector('[data-wal="envoyer"]');
@@ -552,9 +592,55 @@
 
   /* ── Délégation d'évènements, posée une seule fois ───────────────────── */
 
+  /* whatsapp-differe.js (délai d'annulation, ✏️ Corriger) : chargé à la
+     demande, la fiche n'a pas à changer. Absent → envoi immédiat comme avant. */
+  function chargerDiffere() {
+    if (window.WaDiffere) { brancherCorriger(); return; }
+    var apres = function () {
+      brancherCorriger();
+      for (var id in ETATS) { if (Object.prototype.hasOwnProperty.call(ETATS, id)) rendre(id); }
+    };
+    if (document.getElementById('wad-js')) { window.addEventListener('wa-differe-pret', apres); return; }
+    var sc = document.createElement('script');
+    sc.id = 'wad-js';
+    sc.src = 'whatsapp-differe.js';
+    sc.onload = apres;
+    document.head.appendChild(sc);
+  }
+
+  function brancherCorriger() {
+    if (window.__walCorriger || !window.WaDiffere) return;
+    window.__walCorriger = true;
+    WaDiffere.surCorriger(function (m, bouton) {
+      for (var id in ETATS) {
+        if (!Object.prototype.hasOwnProperty.call(ETATS, id)) continue;
+        var E = ETATS[id];
+        if (!E || !E.mount || !E.mount.contains(bouton)) continue;
+        E.modeleActif = null;
+        E.correction = m;
+        rendre(id);
+        var ta = E.mount.querySelector('[data-wal-txt="' + id + '"]');
+        if (ta) { ta.value = WaDiffere.texteBrut(m); ta.focus(); }
+        return true;
+      }
+      return false;
+    });
+  }
+
   function brancher() {
     if (window.__walBranche) return;
     window.__walBranche = true;
+
+    /* Sortir du mode correction : le texte reste dans le champ. */
+    document.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-wad-sortir]') : null;
+      if (!b) return;
+      for (var id in ETATS) {
+        if (!Object.prototype.hasOwnProperty.call(ETATS, id)) continue;
+        var E = ETATS[id];
+        if (E && E.mount && E.mount.contains(b) && E.correction) { E.correction = null; rendre(id); return; }
+      }
+    });
 
     document.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('[data-wal]') : null;
@@ -624,6 +710,7 @@
     if (!mount || !leadId) return;
     ensureCss();
     brancher();
+    chargerDiffere();
     detach(leadId);
 
     var numero = numeroDe(telephone);

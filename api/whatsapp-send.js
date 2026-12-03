@@ -6,6 +6,17 @@
 //   { numero, template, langue?, params? } → modèle approuvé
 //   → 200 { ok, wamid, erreur }
 //   → 409 { erreur: 'fenetre_fermee' }     → seul un modèle peut encore partir
+//   { numero, texte, corrige: wamid }      → correction d'un texte parti à la
+//                                            main (whatsapp-differe.js, 03/12/2026)
+//
+// CORRIGER UN MESSAGE
+// -------------------
+// L'API de Meta ne modifie ni ne supprime un message parti. La correction part
+// donc en RÉPONSE CITÉE au message d'origine (« ✏️ Correction : … »). Refusée
+// si l'original n'est pas un texte envoyé à la main depuis Team, a échoué, est
+// déjà corrigé, ou date de plus de 20 min (15 à l'écran + le temps d'écrire et
+// le délai d'annulation de 10 s). Traces : `corrigePar` / `corrigeA` sur
+// l'original, `corrige` / `texteCorrige` sur la correction. Rien n'est effacé.
 //
 // Réservé aux rôles `sales` et `admin`, comme la boîte elle-même.
 //
@@ -45,6 +56,11 @@ const { envoyerTexte, envoyerModele, envoyerMedia, televerserMedia,
         MEDIAS } = require('./_whatsappClient');
 const crypto = require('crypto');
 const parseBody = require('./_parseBody');
+
+/* Correction : 15 min à l'écran (whatsapp-differe.js), 20 min ici pour le
+   temps d'écrire et le délai d'annulation. */
+const CORRECTION_MAX_MS = 20 * 60 * 1000;
+const PREFIXE_CORRECTION = '✏️ Correction : ';
 
 /* ── LA TRACE SUR LE LEAD ──────────────────────────────────────────────────
    Le feed de Leads Live ne lit que `leads` : sans marqueur posé ici, savoir
@@ -122,6 +138,10 @@ module.exports = async (req, res) => {
   const mime = String(body.mime || '');
 
   if (!numero) { res.status(400).json({ ok: false, erreur: 'numero_invalide' }); return; }
+  /* Une correction est un texte seul : jamais un fichier ni un modèle. */
+  if (body.corrige && (template || media64)) {
+    res.status(400).json({ ok: false, erreur: 'correction_refusee' }); return;
+  }
   if (!texte && !template && !media64) {
     res.status(400).json({ ok: false, erreur: 'texte_media_ou_template_requis' });
     return;
@@ -206,6 +226,35 @@ module.exports = async (req, res) => {
       });
       if (envoiM.ok) await marquerLead(numero, { modele: null, par: par });
       res.status(200).json({ ok: envoiM.ok, wamid: envoiM.wamid, erreur: envoiM.erreur });
+      return;
+    }
+
+    /* ── Correction d'un message parti (réponse citée) ── */
+    const corrige = String(body.corrige || '').trim();
+    if (corrige) {
+      if (!texte) { res.status(400).json({ ok: false, erreur: 'texte_requis' }); return; }
+      const refO = db.collection('whatsapp_conversations').doc(numero).collection('messages').doc(corrige);
+      const so = await refO.get();
+      if (!so.exists) { res.status(404).json({ ok: false, erreur: 'correction_introuvable' }); return; }
+      const o = so.data() || {};
+      const okOrigine = o.sens === 'out' && (o.contexte || {}).type === 'reponse'
+        && !o.media && !o.modele && !o.corrigePar && o.statut !== 'failed' && o.statut !== 'echec';
+      if (!okOrigine) { res.status(409).json({ ok: false, erreur: 'correction_refusee' }); return; }
+      if (!o.at || Date.now() - Number(o.at) > CORRECTION_MAX_MS) {
+        res.status(409).json({ ok: false, erreur: 'correction_trop_tard' }); return;
+      }
+      const envoiC = await envoyerTexte({ to: numero, texte: PREFIXE_CORRECTION + texte,
+        repondreA: corrige, contexte: Object.assign({}, contexte, { corrige: corrige }) });
+      if (envoiC.ok && envoiC.wamid) {
+        const maintenant = Date.now();
+        await Promise.all([
+          refO.set({ corrigePar: envoiC.wamid, corrigeA: maintenant }, { merge: true }),
+          db.collection('whatsapp_conversations').doc(numero).collection('messages').doc(envoiC.wamid)
+            .set({ corrige: corrige, texteCorrige: texte }, { merge: true }),
+        ]).catch((e) => console.warn('[whatsapp-send] trace correction:', e && e.message));
+        await marquerLead(numero, { modele: null, par: par });
+      }
+      res.status(200).json({ ok: envoiC.ok, wamid: envoiC.wamid, erreur: envoiC.erreur });
       return;
     }
 

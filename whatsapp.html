@@ -277,6 +277,7 @@ button { font-family:inherit; }
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="nav.js" defer></script>
+<script src="whatsapp-differe.js"></script>
 
 <script>
 if (!firebase.apps.length) {
@@ -304,6 +305,7 @@ var STATE = {
   modeles: null,      /* modèles approuvés, chargés une fois */
   modeleActif: null,  /* modèle en cours de remplissage */
   envoiEnCours: false,
+  correction: null,   /* message en cours de correction (whatsapp-differe.js) */
   equipe: [],         /* membres à qui attribuer une conversation */
   offFil: null        /* désabonnement de l'écouteur du fil */
 };
@@ -539,6 +541,8 @@ function rendreCompose(c) {
   if (f.ouverte) {
     host.innerHTML =
         '<div class="wa-jointe" id="waJointe" style="display:none"></div>'
+      + (STATE.correction && window.WaDiffere
+          ? '<div style="padding:8px 16px 0">' + WaDiffere.bandeauCorrection(STATE.correction) + '</div>' : '')
       + '<div class="wa-barre">'
       +   '<label class="wa-clip" title="Joindre une image ou un PDF">📎'
       +     '<input type="file" id="waFichier" '
@@ -699,6 +703,37 @@ async function envoyerMessage(c) {
      qu'on annonce que le fichier est trop lourd. */
   if (f && f.size > MAX_OCTETS) {
     afficherErreur('Fichier trop lourd — 3,5 Mo maximum. Au-delà, la requête n\'atteint même pas le serveur.');
+    return;
+  }
+
+  /* Texte seul : délai d'annulation de 10 s (whatsapp-differe.js). Une
+     correction est toujours un texte seul. */
+  if (STATE.correction && f) { afficherErreur('Une correction est un texte seul : retire la pièce jointe.'); return; }
+  if (!f && window.WaDiffere) {
+    var corpsD = { numero: c.numero, texte: txt };
+    var corr = STATE.correction;
+    if (corr) corpsD.corrige = corr.wamid;
+    STATE.correction = null;
+    if (ta) { ta.value = ''; ta.style.height = 'auto'; }
+    if (corr) rendreCompose(c);
+    var remettre = function (corps) {
+      if (STATE.actif !== corps.numero) ouvrir(corps.numero);
+      STATE.correction = corps.corrige ? corr : null;
+      rendreCompose(convActive());
+      var t2 = document.getElementById('waTexte');
+      if (t2) { t2.value = corps.texte; t2.focus(); }
+    };
+    WaDiffere.planifier(corpsD, {
+      nom: nomDe(c),
+      jeton: function () { return (window._auth || firebase.auth()).currentUser.getIdToken(); },
+      restituer: remettre,
+      surResultat: function (d, corps) {
+        if (d && d.ok) return;
+        remettre(corps);
+        var mc = WaDiffere.motifCorrection(d && d.erreur);
+        afficherErreur(mc || ('Envoi refusé : ' + ((d && (d.detail || d.erreur)) || 'erreur inconnue')));
+      }
+    });
     return;
   }
 
@@ -893,8 +928,9 @@ function rendreFil(msgs) {
       ? '<span class="wa-motif">⚠ ' + esc(motifMeta(m.erreurMeta)) + '</span>'
       : '';
 
+    var corr = (sortant && window.WaDiffere) ? WaDiffere.boutonCorriger(m) : '';
     h += '<div class="wa-bulle ' + sens + tete + '">'
-       + enTete + meta + media + corps + motif + '</div>';
+       + enTete + meta + media + corps + motif + corr + '</div>';
   });
   host.innerHTML = h;
   host.scrollTop = host.scrollHeight;
@@ -922,6 +958,7 @@ function ouvrir(numero) {
   STATE.convs.forEach(function (x) { if (x.numero === numero) c = x; });
   rendreEntete(c);
   STATE.modeleActif = null;
+  STATE.correction = null;
   rendreCompose(c);
 
   if (STATE.offFil) { STATE.offFil(); STATE.offFil = null; }
@@ -1029,9 +1066,33 @@ function rafraichirApercu() {
   if (b) b.disabled = !pret;
 }
 
+/* ✏️ Corriger (whatsapp-differe.js) : le texte revient dans le champ, en mode
+   correction ; il partira en réponse citée au message d'origine. */
+if (window.WaDiffere) {
+  WaDiffere.surCorriger(function (m, bouton) {
+    if (!bouton.closest || !bouton.closest('#waMsgs')) return false;
+    var c = convActive();
+    if (!c) return false;
+    STATE.modeleActif = null;
+    STATE.correction = m;
+    rendreCompose(c);
+    var ta = document.getElementById('waTexte');
+    if (ta) { ta.value = WaDiffere.texteBrut(m); ta.focus(); }
+    return true;
+  });
+}
+
 document.addEventListener('click', function (ev) {
   var t = ev.target;
 
+  if (t && t.closest && t.closest('[data-wad-sortir]') && t.closest('#waCompose')) {
+    var ta0 = document.getElementById('waTexte');
+    var garde = ta0 ? ta0.value : '';
+    STATE.correction = null; rendreCompose(convActive());
+    var ta1 = document.getElementById('waTexte');
+    if (ta1) ta1.value = garde;
+    return;
+  }
   if (t && t.id === 'waEnvoyer') { envoyerMessage(convActive()); return; }
 
   /* Retirer la pièce jointe choisie. On vide l'input lui-même : c'est lui qui

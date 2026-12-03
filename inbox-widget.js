@@ -87,6 +87,7 @@
   let composerCanal = 'sms';       // 'sms' | 'whatsapp' — commande TOUT le panneau
   let composerWaOff = null;        // détachement de l'écouteur temps réel du fil
   let composerWaOffConv = null;    // idem pour le document de conversation
+  let composerCorrection = null;   // message en cours de correction (whatsapp-differe.js)
   let composerFenetre = 0;         // fenetreExpireA en ms, 0 = fermée ou inconnue
 
   /* Le bouton « Fiche » n'apparaît que si l'on SAIT de quel lead il s'agit.
@@ -427,6 +428,7 @@
       '<div class="iw-comp-canal"></div>' +
       '<div class="iw-comp-thread"></div>' +
       '<div class="iw-comp-jointe"></div>' +
+      '<div class="iw-comp-corr"></div>' +
       '<div class="iw-comp-input-zone">' +
         '<label class="iw-comp-clip" title="Joindre une image ou un PDF">📎' +
           '<input type="file" class="iw-comp-file" accept="' + WA_ACCEPT + '">' +
@@ -448,6 +450,10 @@
       if (b && composerNotif) traiterSpam(composerNotif, b.dataset.spam);
     });
     composer.querySelector('.iw-comp-send').addEventListener('click', sendComposerMessage);
+    composer.querySelector('.iw-comp-corr').addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('[data-wad-sortir]')) majCorrection(null);
+    });
+    chargerDiffere();
 
     // Pièce jointe : WhatsApp uniquement. Le SMS Ringover ne transporte pas de
     // fichier, et le bouton est masqué en mode SMS (cf. appliquerCanal).
@@ -1020,6 +1026,44 @@
       + '📎 ' + escapeHtml(m.nomFichier || 'Pièce jointe') + '</a>';
   }
 
+  /* whatsapp-differe.js (délai d'annulation de 10 s, ✏️ Corriger) : chargé à
+     la demande. Absent → envoi immédiat comme avant. */
+  function chargerDiffere() {
+    if (window.WaDiffere) { brancherCorriger(); return; }
+    if (document.getElementById('wad-js')) {
+      window.addEventListener('wa-differe-pret', brancherCorriger);
+      return;
+    }
+    const sc = document.createElement('script');
+    sc.id = 'wad-js';
+    sc.src = 'whatsapp-differe.js';
+    sc.onload = brancherCorriger;
+    document.head.appendChild(sc);
+  }
+
+  let corrigerBranche = false;
+  function brancherCorriger() {
+    if (corrigerBranche || !window.WaDiffere) return;
+    corrigerBranche = true;
+    WaDiffere.surCorriger(function (m, bouton) {
+      const composer = document.getElementById('ambitio-inbox-composer');
+      if (!composer || !composer.contains(bouton) || composerCanal !== 'whatsapp') return false;
+      majCorrection(m);
+      const ta = composer.querySelector('.iw-comp-textarea');
+      ta.value = WaDiffere.texteBrut(m);
+      ta.focus();
+      return true;
+    });
+  }
+
+  function majCorrection(m) {
+    composerCorrection = m || null;
+    const composer = document.getElementById('ambitio-inbox-composer');
+    if (!composer) return;
+    const z = composer.querySelector('.iw-comp-corr');
+    if (z) z.innerHTML = (m && window.WaDiffere) ? WaDiffere.bandeauCorrection(m) : '';
+  }
+
   function rendreFilWhatsapp(msgs) {
     const composer = document.getElementById('ambitio-inbox-composer');
     if (!composer) return;
@@ -1035,9 +1079,11 @@
       // affiché : on montre l'un OU l'autre, jamais les deux.
       const corps = media ? escapeHtml(m.legende || '') : escapeHtml(m.texte || '');
       const echec = m.statut === 'failed' || m.statut === 'echec';
+      const corr = (dir === 'out' && window.WaDiffere) ? WaDiffere.boutonCorriger(m) : '';
       return '<div class="iw-comp-bubble ' + dir + (echec ? ' ko' : '') + '">'
         + media + corps
         + '<span class="iw-comp-bubble-time">' + escapeHtml(formatTime(m.at)) + '</span>'
+        + corr
         + '</div>';
     }).join('');
     threadEl.scrollTop = threadEl.scrollHeight;
@@ -1105,6 +1151,7 @@
     composer.querySelector('.iw-comp-to-name').textContent = notif.leadName || 'Numéro inconnu';
     composer.querySelector('.iw-comp-to').textContent = notif.fromNumber || '';
     composer.querySelector('.iw-comp-textarea').value = '';
+    majCorrection(null);
     composer.querySelector('.iw-comp-status').textContent = '';
     composer.querySelector('.iw-comp-status').className = 'iw-comp-status';
 
@@ -1170,6 +1217,7 @@
     detacherWhatsapp();
     composerFenetre = 0;
     viderJointe();
+    majCorrection(null);
   }
 
   function loadThreadForLead(leadId) {
@@ -1242,6 +1290,45 @@
     if (f && f.size > WA_MAX_OCTETS) {
       statusEl.textContent = '❌ Fichier trop lourd — 3,5 Mo maximum';
       statusEl.className = 'iw-comp-status error';
+      return;
+    }
+
+    /* Texte seul : délai d'annulation de 10 s (whatsapp-differe.js). */
+    if (composerCorrection && f) {
+      statusEl.textContent = '❌ Une correction est un texte seul : retire la pièce jointe';
+      statusEl.className = 'iw-comp-status error';
+      return;
+    }
+    if (!f && window.WaDiffere) {
+      const corpsD = { numero: numero, texte: text };
+      const corr = composerCorrection;
+      if (corr) corpsD.corrige = corr.wamid;
+      majCorrection(null);
+      ta.value = '';
+      ta.style.height = 'auto';
+      statusEl.textContent = '';
+      const nomDest = composer.querySelector('.iw-comp-to-name').textContent || '';
+      const remettre = function (c) {
+        // Le panneau a changé de conversation entre-temps : on ne verse pas
+        // le texte dans le fil de quelqu'un d'autre. Le bandeau l'a affiché.
+        if (!composer.classList.contains('open') || composer.dataset.waNumero !== c.numero) return;
+        majCorrection(c.corrige ? corr : null);
+        ta.value = c.texte;
+        ta.focus();
+      };
+      WaDiffere.planifier(corpsD, {
+        nom: nomDest.split(' ')[0],
+        jeton: function () { return firebaseAuth.currentUser.getIdToken(); },
+        restituer: remettre,
+        surResultat: function (d, c) {
+          if (d && d.ok) return;
+          remettre(c);
+          if (d && d.erreur === 'fenetre_fermee') { composerFenetre = 0; majFenetreWhatsapp(); }
+          const mc = WaDiffere.motifCorrection(d && d.erreur);
+          statusEl.textContent = '❌ ' + (mc || (d && (d.detail || d.erreur)) || 'Erreur envoi');
+          statusEl.className = 'iw-comp-status error';
+        }
+      });
       return;
     }
 

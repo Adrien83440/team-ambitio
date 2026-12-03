@@ -643,6 +643,9 @@ async function envoyerTexte(opts) {
       to: to,
       type: 'text',
       text: { preview_url: false, body: texte },
+      /* Réponse citée (correction d'un message, whatsapp-differe.js) : le
+         prospect voit le message d'origine au-dessus de celui-ci. */
+      ...(opts.repondreA ? { context: { message_id: String(opts.repondreA) } } : {}),
     },
   });
 
