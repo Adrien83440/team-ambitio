@@ -438,6 +438,16 @@
       font-size:10px; font-weight:700; color:var(--nav-accent);
       letter-spacing:0.3px; white-space:nowrap;
     }
+    /* Bascule vers la plateforme américaine (admins uniquement) */
+    .nav-xswitch {
+      display:inline-flex; align-items:center; gap:5px; margin-top:4px;
+      padding:2px 8px; border-radius:20px;
+      background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18);
+      font-size:10px; font-weight:700; color:rgba(255,255,255,0.85);
+      letter-spacing:0.3px; white-space:nowrap; text-decoration:none;
+      transition:background 0.15s,border-color 0.15s;
+    }
+    .nav-xswitch:hover { background:rgba(255,255,255,0.16); border-color:rgba(255,255,255,0.35); color:white; }
 
     /* ── Sections repliables (accordéons) ── */
     .nav-sec-group { margin-top:6px; }
@@ -895,6 +905,7 @@
         <div class="nav-brand">
           <div class="nav-brand-title">Ambitio <span style="opacity:.6">Corp</span></div>
           <div class="nav-rolepill">${roleLabel(role)}</div>
+          ${role === 'admin' ? '<div><a class="nav-xswitch" href="https://team.adrienemily.com/" title="Basculer vers la plateforme américaine (team.adrienemily.com)">🇺🇸 US ↗</a></div>' : ''}
         </div>
         <button class="nav-collapse-btn" id="navCollapseBtn" title="Réduire">◀</button>
       </div>
