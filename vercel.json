@@ -166,7 +166,7 @@
     "api/{admin-sync-ringover-calls,ai-call,ai-client-risk,ai-closing-prep,ai-followup,ai-lead,ai-setter-feedback,ai-watchdog,booking-series-create,coaching-plan-revise,coaching-plan-suggest}.js": {
       "maxDuration": 300
     },
-    "api/{coaching-auto-sync,contract-studio,facebook-sync-cron,instagram-sync-cron,offer-relances-auto,replay-closing,temoignages-drive-sync}.js": {
+    "api/{ai-ask,coaching-auto-sync,contract-studio,facebook-sync-cron,instagram-sync-cron,offer-relances-auto,replay-closing,temoignages-drive-sync}.js": {
       "maxDuration": 300
     },
     "api/whatsapp-webhook.js": {
@@ -176,7 +176,7 @@
     "api/{tunnel-preview,tunnel-render}.js": {
       "includeFiles": "tunnel-runtime.js"
     },
-    "api/{ai-ask,ai-attribution,ai-morning-brief,ai-objections,coaching-replays-groupe,payments-unpaid}.js": {
+    "api/{ai-attribution,ai-morning-brief,ai-objections,coaching-replays-groupe,payments-unpaid}.js": {
       "maxDuration": 120
     },
     "api/{ai-session-report,ai-training}.js": {

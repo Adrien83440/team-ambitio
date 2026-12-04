@@ -929,6 +929,24 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   setting IA ». Affichage seul : aucune écriture, la classe du RDV ne change pas (Self Booking sur le lien public). Non traité : une
   catégorie « Setting IA » à part dans Set NB / Close SB / funnel.
 
+- **Aide Team — mode « 📊 Analyse » et dictée (04/12/2026, demande de Vincent validée par Adrien)** : la bulle « ? » (`aide-widget.js`)
+  garde l'aide technique pour tous (`api/aide-ask.js`, fiches pratiques, inchangée) ; les ADMINS ont en plus la bascule « 🔧 Technique /
+  📊 Analyse » (une conversation par mode). Le mode Analyse appelle `api/ai-ask.js` (`mode: 'analyse'`, tâche `ask_analyse`, Opus, 8 tours,
+  budget de 200 s, route à 300 s) : outils de CHIFFRES de `api/_aiTools.js` (inchangés) + outils de CONTENU en lecture seule de
+  `api/_aiToolsQuali.js` : `closings_dossiers` (RDV de vente à issue saisie : note du closer, questionnaire `LqsCore.questionnaireOf`, offre
+  vendue `closeData.offre`, analyse IA `replay.analysis`), `closing_transcript_search` (mots dans les transcriptions, extraits),
+  `closing_transcript`, `setting_calls` (`call_logs.aiCall`), `objections_detail` (`ai_objections`), `coaching_dossiers` (comptes rendus des
+  séances). Chaque outil renvoie `couverture` (combien de dossiers lus, combien avec analyse) et coupe sa liste à `BUDGET` caractères en le
+  disant : les consignes imposent une ligne « Base : … », des comptes plutôt que des pourcentages sous 20 cas, des citations exactes et un
+  lien vers la fiche. Ces outils ne sont PAS exposés au serveur MCP ni à ⌘K. Plafond : `_config/aide.analyseDailyLimit` questions par jour et
+  par admin (10 par défaut, choix d'Adrien ; compteur `aide_usage/{uid}_{jour}_analyse`, une question en échec n'est pas comptée). Journal :
+  `aide_conversations` (`mode: 'analyse'`, page « 📊 Analyse »), lisible dans Admin → Aide Team. La définition Élite / Business vient du
+  cerveau `_config/ai_context`. **Dictée 🎙** (tous) : reconnaissance vocale du navigateur, le texte arrive dans le champ et se relit avant
+  l'envoi ; rien n'est enregistré, pas de réponse lue à voix haute (l'orbe vocal retiré le 06/11/2026 ne revient pas). **Rattrapage des
+  analyses de closing** : le cron de `api/replay-closing.js` analyse 5 replays « prêts » sans analyse par passage tant que
+  `_config/replay_rattrapage.restant > 0` (les plus récents, issue saisie, 40 prises de parole au moins ; 2 essais au plus par RDV ; trace
+  `fait`, `dernierPassage`). Non traité : closes sans RDV porteur (absents de `closings_dossiers`), une fiche pratique sur le mode Analyse.
+
 - **Contrôle des closings et des settings (30/11/2026, demande d'Adrien)** : en haut de `sales-commissions.html` (vue liste, admins seuls),
   `commissions-controle.js` : UN close du mois par ligne (`FunnelCore.loadCloses`, jamais recodé), rapproché des lignes de commission par
   `dealKey` (`{bookingId}_closing|_setting`, `lead_{id}_…` ; mois affiché et voisins). Règle de lecture `analyser` (fonction pure) : ligne en
