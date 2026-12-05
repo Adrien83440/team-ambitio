@@ -761,18 +761,22 @@ function nrpAccrochesHtml(j) {
   });
   return h;
 }
-/* Longueur du SMS le plus long (accroche la plus longue, prénom et lien types). */
+/* Longueur du SMS le plus long (accroche la plus longue, prénom, lien et
+   détails types). Le serveur raccourcit seul un SMS qui dépasserait 3 SMS
+   (retire les phrases de détail, puis l'objectif) : ce calcul est le pire cas. */
 function nrpSegTexte(texte, cfg) {
   var C = window.RelancesCore, ac = (cfg && cfg.accroches) || {}, pire = null;
   if (!C || !C.segmentsSms) return '';
   Object.keys(ac).forEach(function (k) {
-    var t = C.remplir(texte, { prenom: 'Stephanie', setter: 'Valentin', accroche: ac[k], lien_rdv: 'https://team.alteore.com/r/AbCdEfGhIj' });
+    var t = C.remplir(texte, { prenom: 'Stephanie', setter: 'Valentin', accroche: ac[k], lien_rdv: 'https://team.alteore.com/r/AbCdEfGhIj',
+      detail: 'Vous ne savez pas quel levier actionner pour grandir. Et cela dure depuis plus d\'un an.',
+      objectif: 'Votre objectif : une entreprise qui tourne sans vous. Un expert vous montre comment y arriver en 30 min, c\'est offert.' });
     var s = C.segmentsSms(t);
     if (!pire || s.segments > pire.segments || (s.segments === pire.segments && s.longueur > pire.longueur)) pire = s;
   });
   if (!pire) return '';
   return 'Version la plus longue : ' + pire.longueur + ' caractères, ' + pire.segments + ' SMS facturé' + (pire.segments > 1 ? 's' : '')
-    + (pire.unicode ? ' — ⚠ caractère hors alphabet SMS (ê, ç, ’, « »…) : texte en Unicode' : '') + (pire.segments > 2 ? ' — au-delà de 2 SMS, raccourcir' : '');
+    + (pire.unicode ? ' — ⚠ caractère hors alphabet SMS (ê, ç, ’, « »…) : texte en Unicode' : '') + (pire.segments > 3 ? ' — au-delà de 3 SMS, le serveur retire d\'abord les phrases de détail' : '');
 }
 function nrpPct(n, d) { return d ? Math.round(n * 100 / d) + ' %' : '—'; }
 function nrpStatsHtml(j) {
@@ -831,7 +835,7 @@ function peindreNrp() {
     h += '</div>';
   }
   h += nrpStatsHtml(j);
-  h += '<div class="rl-card"><h2>Textes</h2><small>Variables : {{prenom}}, {{setter}} (prénom du setter dont le lien s\'ouvre), {{accroche}} (la phrase adaptée au prospect, ci-dessous), {{lien_rdv}} (obligatoire dans les SMS). Aucun prix. '
+  h += '<div class="rl-card"><h2>Textes</h2><small>Variables : {{prenom}}, {{setter}} (prénom du setter dont le lien s\'ouvre), {{accroche}} (ce qui lui pèse le plus, phrases ci-dessous), {{detail}} (une ou deux de SES réponses : heures travaillées, marge inconnue, depuis combien de temps…), {{objectif}} (son résultat voulu dans 12 mois et l\'offre des 30 min ; sans réponse : « Un expert peut faire le point avec vous en 30 min, c\'est offert. »), {{lien_rdv}} (obligatoire dans les SMS). Aucun prix. '
     + 'Écrire sans ê, â, î, ô, û, ç, ni apostrophe courbe ou guillemets « » : un seul de ces caractères fait passer le SMS en Unicode (70 caractères par SMS au lieu de 160, coût multiplié).</small>'
     + '<label class="rl-chk"><input type="checkbox" id="nrpA1"' + (e1.actif !== false ? ' checked' : '') + '>1er SMS (NRP 1 / NRP 2)</label>'
     + '<label class="rl-f" style="margin-top:6px"><textarea class="rl-ta" id="nrpT1" data-nrp-seg="nrpS1">' + esc(e1.texte) + '</textarea></label><div class="rl-hint" id="nrpS1">' + esc(nrpSegTexte(e1.texte, c)) + '</div>'

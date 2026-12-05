@@ -749,7 +749,7 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `quiz.pilier_prioritaire` (4 piliers), sinon « a rempli un questionnaire », sinon neutre ; textes modifiables
   (`_config/nrp_sms.accroches`). La lecture de la douleur vit dans `api/_profilQuiz.js` (sortie telle quelle de
   `_parcoursSuite.js`, qui l'importe : une seule règle pour les séquences d'après-RDV et les SMS). Textes en alphabet GSM
-  (ni ê, ç, ’, « ») : 2 segments au lieu de 5 ; typographie collée remplacée à l'envoi (`nettoyerSms`). Chaque envoi porte
+  (ni ê, ç, ’, « ») ; typographie collée remplacée à l'envoi (`nettoyerSms`), prénom hors alphabet ramené à sa lettre de base (`gsm`). **3e demande (05/12/2026)** : `{{detail}}` = une ou deux de SES réponses en phrase courte (`DETAILS_SMS`, ordre `PRIORITE_DETAILS` selon la douleur, la durée en 2e ; rang lu dans `miroirsIdx` de `_profilQuiz.js`) et `{{objectif}}` = son résultat voulu à 12 mois + l'offre des 30 min ; au-delà de 3 segments le serveur retire la 2e phrase, la 1re, puis l'objectif (`valeursSms`). Expéditeur = prénom du setter, jamais une adresse e-mail (`premierMot`) ; l'essai prend le prénom de l'admin dans l'équipe. Les anciens textes par défaut enregistrés sont remplacés d'office (`ANCIENS_TEXTES`). Chaque envoi porte
   `variante` ; l'onglet compte par étape × accroche envoyés → lien ouvert (`relance_liens.clics`) → RDV pris sous 14 jours
   (au dernier SMS parti avant le RDV) ; la simulation montre le texte exact de chaque prospect.
 - **Qualité par pub + API Conversions Meta (12/11/2026, brief « Outil 2 »)** :
