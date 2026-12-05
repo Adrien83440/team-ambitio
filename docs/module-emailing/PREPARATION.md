@@ -64,6 +64,38 @@ l'activation.
 - **Non exposé** : le texte des SMS Twilio (bloc `layer`, seul le titre remonte) → lecture dans le
   navigateur d'Adrien (Chrome, Mac relié à la session) le moment venu.
 
+## Reprise intégrale des données des contacts (demande d'Adrien, 05/12/2026)
+
+**Tout ce qu'AC sait d'un contact doit se retrouver dans Team.** Rien n'est perdu à la résiliation.
+
+À reprendre pour chacun des 7 996 contacts (actifs, désinscrits, rebonds compris) :
+
+| Donnée | Source API v3 | Remarque |
+|---|---|---|
+| Fiche : e-mail, prénom, nom, téléphone, organisation, dates de création / mise à jour, statut, score, compteur d'envois, dernières ouverture / clic, rebonds | `contacts` | Téléphone au format AC (`33XXXXXXXXX`) → E.164 `+33XXXXXXXXX` (champ `telephone`, règle du projet) |
+| 33 champs personnalisés (valeurs) | `fieldValues` | Surtout webinaire / coaching (jour, date, heure, liens live et replay, Meet, WhatsApp, fuseau, `LEAD_VSL_ELITE_20`…). Plusieurs ont une **valeur par défaut** (liens WhatsApp, Meet, booking) utilisée par les variables `%PERSTAG%` des e-mails : le module doit gérer ces variables et leurs valeurs par défaut |
+| Tags, avec date d'ajout | `contactTags` | |
+| Listes : statut (actif / désinscrit / rebond / non confirmé), dates d'abonnement et de désinscription, raison | `contactLists` | **Les désinscriptions sont la donnée la plus sensible** : elles deviennent la liste de suppression du module (obligation légale, jamais réécrite) |
+| Automatisations : entrées, sorties, position actuelle, date d'entrée, objectifs atteints | `contactAutomations`, `contactGoals` | Sert au replacement à l'activation |
+| Historique e-mails : envoyés, ouverts, cliqués (lien), rebonds | `activities` / `trackingLogs` / `bounceLogs` | Gros volume → sous-collection par contact (limite 1 Mo par document) |
+| Notes, deals, scores, géolocalisation, événements suivis, conversions | `notes`, `deals`, `scoreValues`, `geoIps`, `trackedEvents`… | Repris s'ils existent. Le champ `ip` des contacts vaut souvent 127.0.0.1 (sans valeur) |
+
+**Méthode :**
+- Script côté serveur (route Vercel avec la clé `ACTIVECAMPAIGN_API_KEY` déjà posée), **jamais via le
+  connecteur de la session** : environ 8 000 contacts × une dizaine d'appels ≈ 60 000 à 80 000
+  requêtes ; AC limite à environ 5 requêtes / s → plusieurs heures, découpées en passages reprenables
+  (curseur), relançables sans doublon. Les données personnelles ne passent pas par la conversation :
+  l'agent ne voit que des comptes.
+- Rangement : `mk_contacts/{acId}` (fiche + champs + tags + listes + statut), sous-collection
+  d'historique, et **copie brute** de tout ce qu'AC renvoie (`mk_ac_archive`) pour ne rien perdre de ce
+  qui n'est pas encore mappé.
+- Rapprochement avec `leads` par e-mail puis téléphone E.164 (`leadId` posé sur le contact, motif
+  `pickAlive` : jamais un lead `_merged`). **Aucune écriture sur `leads`** pendant l'import.
+- Un premier import complet pendant la construction, puis un **import des changements** juste avant
+  l'activation (nouveaux contacts, tags, désinscriptions, positions).
+- Contrôle : comptes par liste, tag, statut et automatisation comparés à AC, affichés dans le module.
+- Rien n'est supprimé, ni chez AC ni dans Team. Couvert par l'autorisation `mk_*` (décision 3).
+
 ## Délivrabilité — points à tenir
 
 - Gmail Workspace : environ 2 000 envois / jour / boîte et envoi de masse interdit → jamais de
@@ -103,7 +135,8 @@ emplacement Firestore non vérifié. Déplacer Team en Europe = chantier sépar�
 0. Audit complet en lecture : automatisations actives bloc par bloc, segments, e-mails + liens
    d'origine, tags, listes, champs, positions des contacts, et tout ce qui alimente AC (grep du code
    Team : `api/_activeCampaign.js`, `_parcoursRdv.js`, `_parcoursSuite.js`… ; scénarios Make).
-   Sortie : carte de migration dans ce dossier.
+   Sortie : carte de migration dans ce dossier. **Lancer dès ce moment l'import intégral des contacts
+   (section « Reprise intégrale »)**, qui tourne en tâche de fond pendant la construction.
 1. Envoi SES (signature SigV4 sans dépendance, notifications rebonds / plaintes, désinscription en
    un clic) + contacts / tags / listes / champs / segments + éditeur d'e-mails.
 2. Moteur d'automatisation (cron, idempotence, multi-entrée, objectifs, conditions, attentes)
