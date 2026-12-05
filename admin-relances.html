@@ -811,7 +811,9 @@ function peindreNrp() {
     + (c.actif ? '<button class="rl-act" type="button" data-nrp="off">Éteindre</button>' : '<button class="rl-act pri" type="button" data-nrp="on">Allumer</button>')
     + (c.modeTest !== false ? '<button class="rl-act ko" type="button" data-nrp="prod">Passer en production…</button>' : '<button class="rl-act ok" type="button" data-nrp="test-mode">Revenir en mode test</button>')
     + '<button class="rl-act" type="button" data-nrp="simuler">Simuler le prochain passage</button>'
-    + '</div><div class="rl-row"><label class="rl-f" style="margin:0">Accroche du test<select class="rl-in" id="nrpVar">' + nrpOptionsAccroche(j, N.varTest || 'plafond') + '</select></label>'
+    + (c.rattrapageDepuis ? '' : '<button class="rl-act" type="button" data-nrp="sim-rattrapage">Simuler le rattrapage des leads entrés depuis 7 jours</button>')
+    + '</div>' + (c.rattrapageDepuis ? '<div class="rl-hint">Rattrapage lancé le ' + esc(jourHeure(c.rattrapageA)) + ' : les fiches déjà en NRP entrées depuis le ' + esc(jourHeure(c.rattrapageDepuis)) + ' reçoivent leur SMS.</div>' : '')
+    + '<div class="rl-row"><label class="rl-f" style="margin:0">Accroche du test<select class="rl-in" id="nrpVar">' + nrpOptionsAccroche(j, N.varTest || 'plafond') + '</select></label>'
     + '<button class="rl-act" type="button" data-nrp="essai" data-v="nrp1">📲 M\'envoyer le 1er SMS</button>'
     + '<button class="rl-act" type="button" data-nrp="essai" data-v="final">📲 M\'envoyer le dernier SMS (+ e-mail)</button>'
     + '</div>' + (j.testTelephone ? '' : '<div class="rl-hint ko">Renseigne ton portable de test dans l\'onglet Réglages.</div>') + '</div>';
@@ -820,7 +822,9 @@ function peindreNrp() {
     Object.keys(s.ecartes || {}).forEach(function (k) { m += '<li>' + esc(NRP_MOTIFS[k] || k) + ' : ' + esc(s.ecartes[k]) + '</li>'; });
     h += '<div class="rl-card"><h2>Simulation (rien n\'est envoyé)</h2>'
       + (s.saute ? '<div class="rl-banner">' + esc(s.saute === 'photographie_a_faire' ? 'La photo des NRP existants sera prise au premier passage après l\'allumage : aucun SMS ce passage-là.' : s.saute) + '</div>' : '')
-      + '<small>' + esc(s.examines) + ' fiches en NRP examinées · plage ' + (s.ouvert ? 'ouverte' : 'fermée') + ' · à envoyer : ' + esc(s.dus || 0) + '</small>';
+      + '<small>' + esc(s.examines) + ' fiches en NRP examinées · plage ' + (s.ouvert ? 'ouverte' : 'fermée') + ' · à envoyer : ' + esc(s.dus || 0)
+      + (s.rattrapageDepuis ? ' (dont ' + esc(s.rattrapes || 0) + ' rattrapées, entrées depuis le ' + esc(jourHeure(s.rattrapageDepuis)) + ')' : '') + '</small>'
+      + (N.simRattrapage && !c.rattrapageDepuis && s.dus ? '<div class="rl-row"><button class="rl-act ko" type="button" data-nrp="rattrapage">Lancer ce rattrapage (' + esc(s.dus) + ' fiches, ' + esc(c.plafondJour) + ' SMS par jour au plus)</button></div>' : '');
     var lignes = (s.envoyes || []).map(function (x) { return [x, 'Envoi réel']; }).concat((s.aBlanc || []).map(function (x) { return [x, 'À blanc (mode test)']; }));
     if (lignes.length) {
       var lib = j.libAccroches || {};
@@ -873,7 +877,12 @@ document.addEventListener('click', function (ev) {
     var c = window.prompt('PASSER EN PRODUCTION\n\nLes prospects en NRP recevront réellement les SMS (une nouvelle photo des NRP existants est prise : ils ne reçoivent rien tant qu\'ils ne changent pas d\'étape).\nTape PRODUCTION pour confirmer :');
     if (c !== 'PRODUCTION') { if (c !== null) toast('Confirmation incorrecte : rien n\'a changé.'); return; }
     actionNrp({ action: 'config', patch: { modeTest: false }, confirmation: 'PRODUCTION' }, function () { toast('Production activée.'); chargerNrp(); });
-  } else if (a === 'simuler') actionNrp({ action: 'simuler' }, function (j) { N.sim = j; peindreNrp(); });
+  } else if (a === 'simuler') actionNrp({ action: 'simuler' }, function (j) { N.sim = j; N.simRattrapage = false; peindreNrp(); });
+  else if (a === 'sim-rattrapage') actionNrp({ action: 'simuler', rattrapageJours: 7 }, function (j) { N.sim = j; N.simRattrapage = true; peindreNrp(); });
+  else if (a === 'rattrapage') {
+    if (!window.confirm('Lancer le rattrapage ?\n\nLes fiches en NRP entrées depuis 7 jours recevront leur SMS aux prochains passages (toutes les 10 min, dans la plage horaire, plafond par jour).')) return;
+    actionNrp({ action: 'config', patch: { rattrapageJours: 7 } }, function () { toast('Rattrapage lancé : envois aux prochains passages.'); N.sim = null; chargerNrp(); });
+  }
   else if (a === 'essai') {
     var et = t.getAttribute('data-v');
     N.varTest = $('nrpVar') ? $('nrpVar').value : 'plafond';

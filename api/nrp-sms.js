@@ -419,6 +419,11 @@ async function passage(opts) {
     R.membres(),
   ]);
   const ageMax = Math.max(1, +cfg.maxAgeJours || DEFAUTS.maxAgeJours) * JOUR_MS;
+  /* Rattrapage (05/12/2026, demande d'Adrien) : les fiches photographiées à
+     l'activation mais ENTRÉES (ou revenues par opt-in) depuis cette date
+     reçoivent quand même leur SMS. Simulation : opts.rattrapageJours. */
+  const rattrapage = (opts && opts.rattrapageJours) ? now - Math.min(30, Math.max(1, Math.round(+opts.rattrapageJours))) * JOUR_MS : (+cfg.rattrapageDepuis || 0);
+  if (rattrapage) res.rattrapageDepuis = rattrapage;
 
   function ecarter(motif) { res.ecartes[motif] = (res.ecartes[motif] || 0) + 1; }
 
@@ -433,7 +438,7 @@ async function passage(opts) {
     if (!recent || recent < now - ageMax) { ecarter('trop_ancien'); return; }
     const m = motifExclusion(l, ctx, now);
     if (m) { ecarter(m); return; }
-    candidats.push({ l: l, etape: etape });
+    candidats.push({ l: l, etape: etape, recent: recent });
   });
 
   /* 2. État d'envoi de chaque candidat. */
@@ -449,7 +454,7 @@ async function passage(opts) {
   const aTraiter = [];
   candidats.forEach(function (c) {
     const e = etats[c.l.id];
-    if (e && e.base === c.l.stage) { ecarter('deja_en_nrp_a_l_activation'); return; }
+    if (e && e.base === c.l.stage && !(rattrapage && c.recent >= rattrapage)) { ecarter('deja_en_nrp_a_l_activation'); return; }
     const envois = (e && e.envois) || {};
     if (envois.final) { ecarter('deja_fait'); return; }
     const deja = envois[c.etape];
@@ -458,6 +463,7 @@ async function passage(opts) {
     const choix = R.typePourSetter(types, c.l.assignedTo, relCfg.setterRepli);
     const m = choix ? R.membre(liste, choix.setter) : null;
     if (!choix || !m) { ecarter('sans_lien_setter'); return; }
+    if (e && e.base === c.l.stage) res.rattrapes = (res.rattrapes || 0) + 1;
     aTraiter.push({ l: c.l, etape: c.etape, setter: premierMot(m.nom), setterSlug: choix.setter, etat: e, prof: profilSms(c.l, cfg) });
   });
   res.dus = aTraiter.length;
@@ -686,6 +692,11 @@ async function majConfig(b, auth) {
     }
     patch.modeTest = p.modeTest;
   }
+  if (p.rattrapageJours != null && isFinite(+p.rattrapageJours) && +p.rattrapageJours >= 1) {
+    patch.rattrapageDepuis = Date.now() - Math.min(30, Math.round(+p.rattrapageJours)) * JOUR_MS;
+    patch.rattrapageJours = Math.min(30, Math.round(+p.rattrapageJours));
+    patch.rattrapageA = Date.now();
+  }
   if (p.plafondJour != null && isFinite(+p.plafondJour) && +p.plafondJour >= 1) patch.plafondJour = Math.min(500, Math.round(+p.plafondJour));
   if (p.maxAgeJours != null && isFinite(+p.maxAgeJours) && +p.maxAgeJours >= 1) patch.maxAgeJours = Math.min(365, Math.round(+p.maxAgeJours));
   if (p.etapes && typeof p.etapes === 'object') {
@@ -766,7 +777,7 @@ module.exports = async (req, res) => {
     if (req.method !== 'POST') { res.status(405).json({ ok: false, error: 'Méthode non autorisée' }); return; }
     const b = parseBody(req) || {};
     let r;
-    if (b.action === 'simuler') r = await passage({ dry: true });
+    if (b.action === 'simuler') r = await passage({ dry: true, rattrapageJours: b.rattrapageJours ? +b.rattrapageJours : 0 });
     else if (b.action === 'config') r = await majConfig(b, auth);
     else if (b.action === 'test') r = await test(b, auth);
     else r = { ok: false, code: 400, error: 'Action inconnue' };
