@@ -67,11 +67,12 @@ const MIROIRS = [
     [/^une equipe autonome/, 'Dans douze mois, ce qui changerait tout pour vous : une équipe autonome, qui décide sans tout vous remonter.']] },
 ];
 
-/* Lit le questionnaire d'une fiche : { douleur, citation, miroirs }. */
+/* Lit le questionnaire d'une fiche : { douleur, citation, miroirs, miroirsIdx }.
+   miroirsIdx[cle] = rang de la réponse reconnue dans MIROIRS[].r (SMS NRP). */
 function profilDe(lead) {
   // Réponses du QUESTIONNAIRE seulement (jamais un formulaire libre).
   const rep = Lqs.extractAnswers(lead || {}).filter(function (a) { return a && a.o === 'quiz'; });
-  const out = { douleur: null, citation: null, miroirs: {} };
+  const out = { douleur: null, citation: null, miroirs: {}, miroirsIdx: {} };
   for (let d = 0; d < DOULEURS.length && !out.douleur; d++) {
     for (let i = 0; i < rep.length && !out.douleur; i++) {
       if (!DOULEURS[d].q.test(norm(rep[i].ql))) continue;
@@ -92,7 +93,7 @@ function profilDe(lead) {
       // Choix multiple : la première phrase de NOTRE liste qui correspond.
       for (let k = 0; k < m.r.length && !out.miroirs[m.cle]; k++) {
         for (let o = 0; o < options.length; o++) {
-          if (m.r[k][0].test(norm(options[o]))) { out.miroirs[m.cle] = m.r[k][1]; break; }
+          if (m.r[k][0].test(norm(options[o]))) { out.miroirs[m.cle] = m.r[k][1]; out.miroirsIdx[m.cle] = k; break; }
         }
       }
       if (out.miroirs[m.cle]) break;

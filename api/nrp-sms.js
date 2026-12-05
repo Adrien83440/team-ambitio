@@ -93,14 +93,14 @@ const DEFAUTS = {
   etapes: {
     nrp1: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} Un expert peut faire le point avec vous en 30 min, c\'est offert. Choisissez votre créneau ici : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} {{detail}} {{objectif}} Votre créneau : {{lien_rdv}}',
     },
     final: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister, c\'est mon dernier message. {{accroche}} Si le sujet compte toujours pour vous, réservez vos 30 min offertes avec un expert ici : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre, c\'est mon dernier message. {{accroche}} {{detail}} {{objectif}} Si le sujet compte toujours : {{lien_rdv}}',
       email: true,
       objet: 'Votre appel offert, {{prenom}}',
-      texteEmail: 'Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} C\'est exactement le genre de sujet qu\'un expert peut regarder avec vous.\n\nJe ne vais pas insister. Si vous souhaitez faire le point sur votre entreprise avec un expert (30 minutes, offert), choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily',
+      texteEmail: 'Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} {{detail}}\n\nC\'est exactement le genre de sujet qu\'un expert peut regarder avec vous. {{objectif}}\n\nJe ne vais pas insister. Choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily',
     },
   },
   /* {{accroche}} : une phrase par profil (voir profilSms). Modifiables dans
@@ -120,6 +120,52 @@ const DEFAUTS = {
   },
 };
 
+/* Anciens textes par défaut (avant le 05/12/2026 midi) : un texte enregistré
+   identique à l'un d'eux est remplacé par le nouveau texte par défaut. */
+const ANCIENS_TEXTES = {
+  nrp1: ['Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} Un expert peut faire le point avec vous en 30 min, c\'est offert. Choisissez votre créneau ici : {{lien_rdv}}'],
+  final: ['Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister, c\'est mon dernier message. {{accroche}} Si le sujet compte toujours pour vous, réservez vos 30 min offertes avec un expert ici : {{lien_rdv}}'],
+  texteEmail: ['Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} C\'est exactement le genre de sujet qu\'un expert peut regarder avec vous.\n\nJe ne vais pas insister. Si vous souhaitez faire le point sur votre entreprise avec un expert (30 minutes, offert), choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily'],
+};
+
+/* ── {{detail}} et {{objectif}} : SES réponses, en phrases courtes ────────
+   Règles fixes (aucune IA : ces SMS partent sans relecture). Une phrase par
+   réponse reconnue par _profilQuiz.js (MIROIRS, rang = miroirsIdx). Alphabet
+   GSM seulement (ni ê, â, î, ô, û, ç, ’, «) : sinon tout le SMS passe en
+   Unicode et coûte deux fois plus. */
+const DETAILS_SMS = {
+  m_marge: ['Vous ne connaissez pas la marge de chacune de vos offres.'],
+  m_sommeil: ['La trésorerie vous fait parfois mal dormir.'],
+  m_2semaines: ['Votre entreprise ne tiendrait pas 2 semaines sans vous.'],
+  m_autonome: ['Un nouveau salarié ne devient pas autonome sans vous.'],
+  m_consignes: ['Vous répétez sans cesse les consignes.'],
+  m_charge: ['Quand l\'activité monte, c\'est vous qui absorbez tout.'],
+  m_levier: ['Vous ne savez pas quel levier actionner pour grandir.'],
+  m_heures: ['Vous travaillez 50 à 60 h par semaine.', 'Vous travaillez plus de 60 h par semaine.'],
+  m_rythme: ['Vous nous avez dit que vous étiez à bout.', 'Vous tenez, mais c\'est tendu.'],
+  m_duree: ['Et cela dure depuis plus de 3 ans.', 'Et cela dure depuis plus d\'un an.', 'Et cela dure depuis des mois.'],
+  m_tente: ['Vous avez déjà essayé de déléguer', 'Vous avez déjà essayé d\'embaucher', 'Vous avez déjà essayé de bloquer du temps',
+    'Vous avez déjà essayé de travailler plus tard', 'Vous avez déjà recruté un bras droit', 'Vous avez déjà écrit des procédures',
+    'Vous avez déjà essayé les réunions d\'équipe', 'Vous avez déjà essayé d\'augmenter vos prix', 'Vous avez déjà essayé de réduire vos charges',
+    'Vous avez déjà essayé de faire plus de volume', 'Vous en avez déjà parlé à votre comptable', 'Vous avez déjà essayé de nouveaux outils'],
+};
+const SUFFIXE_TENTE = ', sans que cela suffise.';
+/* Ordre de lecture des réponses selon ce qui lui pèse le plus. */
+const PRIORITE_DETAILS = {
+  rentabilite: ['m_marge', 'm_sommeil', 'm_levier', 'm_tente'],
+  operationnel: ['m_heures', 'm_2semaines', 'm_rythme', 'm_tente'],
+  vie: ['m_rythme', 'm_heures', 'm_2semaines', 'm_tente'],
+  equipe: ['m_consignes', 'm_autonome', 'm_charge', 'm_tente'],
+  plafond: ['m_levier', 'm_charge', 'm_heures', 'm_tente'],
+  autre: ['m_heures', 'm_2semaines', 'm_levier', 'm_marge', 'm_consignes', 'm_autonome', 'm_charge', 'm_tente'],
+};
+/* Son résultat voulu dans 12 mois (MIROIRS m_12mois, même ordre). */
+const OBJECTIFS_SMS = ['une rentabilité solide', 'une entreprise qui tourne sans vous', 'travailler moins sans perdre de chiffre', 'une équipe autonome'];
+const OBJECTIF_AVEC = 'Votre objectif : {{x}}. Un expert vous montre comment y arriver en 30 min, c\'est offert.';
+const OBJECTIF_SANS = 'Un expert peut faire le point avec vous en 30 min, c\'est offert.';
+/* Au-delà, le SMS perd d'abord sa 2e phrase de détail, puis la 1re, puis l'objectif. */
+const SEGMENTS_MAX = 3;
+
 /* Libellés des accroches (onglet, statistiques). */
 const LIB_ACCROCHE = {
   rentabilite: 'Pèse le plus : rentabilité', operationnel: 'Pèse le plus : noyé dans l\'opérationnel', vie: 'Pèse le plus : entreprise qui avale sa vie',
@@ -128,7 +174,7 @@ const LIB_ACCROCHE = {
   croissance: 'Diagnostic : croissance', questionnaire: 'Questionnaire sans réponse reconnue', aucune: 'Sans questionnaire',
 };
 const ACCROCHES = Object.keys(DEFAUTS.accroches);
-const VARIABLES_NRP = ['prenom', 'setter', 'lien_rdv', 'accroche'];
+const VARIABLES_NRP = ['prenom', 'setter', 'lien_rdv', 'accroche', 'detail', 'objectif'];
 
 const CHAMPS = ['nom', 'prenom', 'fullName', 'telephone', 'email', 'stage', 'status', 'isClient', 'clientSince',
   'assignedTo', 'createdAt', 'importedCreatedAt', 'dateWebinaire', 'lastOptinAt', 'smsOptedOut', 'smsOptOut',
@@ -141,7 +187,9 @@ async function config() {
   const etapes = {};
   ['nrp1', 'final'].forEach(function (k) {
     etapes[k] = Object.assign({}, DEFAUTS.etapes[k], (d.etapes && d.etapes[k]) || {});
+    if (ANCIENS_TEXTES[k].indexOf(etapes[k].texte) >= 0) etapes[k].texte = DEFAUTS.etapes[k].texte;
   });
+  if (ANCIENS_TEXTES.texteEmail.indexOf(etapes.final.texteEmail) >= 0) etapes.final.texteEmail = DEFAUTS.etapes.final.texteEmail;
   const accroches = {};
   ACCROCHES.forEach(function (k) {
     const v = d.accroches && typeof d.accroches[k] === 'string' ? d.accroches[k].trim() : '';
@@ -176,16 +224,18 @@ function motifExclusion(l, ctx, now) {
 }
 
 function cle(k, v) { const o = {}; o[k] = v; return o; }
-function premierMot(s) { return String(s || '').trim().split(/\s+/)[0] || ''; }
+function premierMot(s) {
+  const m = String(s || '').trim().split(/\s+/)[0] || '';
+  return /@/.test(m) ? '' : m; /* jamais une adresse e-mail dans un SMS */
+}
 
 /* Profil SMS d'une fiche : { cle, accroche }. Règles fixes, ordre en tête. */
 function sansAccent(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 }
 const PILIERS = { delegation: 'delegation', systematisation: 'systematisation', pilotage: 'pilotage', croissance: 'croissance' };
-function cleProfil(lead) {
-  let p = null;
-  try { p = PQ.profilDe(lead || {}); } catch (e) { p = null; }
+function cleProfil(lead, p) {
+  if (p === undefined) { try { p = PQ.profilDe(lead || {}); } catch (e) { p = null; } }
   if (p && p.douleur && DEFAUTS.accroches[p.douleur]) return p.douleur;
   const q = lead && lead.quiz && typeof lead.quiz === 'object' ? lead.quiz : null;
   const pil = q ? PILIERS[sansAccent(q.pilier_prioritaire)] : null;
@@ -194,9 +244,48 @@ function cleProfil(lead) {
     || (Array.isArray(lead && lead.formAnswers) && lead.formAnswers.length > 0);
   return aRepondu ? 'questionnaire' : 'aucune';
 }
+/* Phrases de détail (2 au plus, dans l'ordre de PRIORITE_DETAILS ; la durée
+   vient en 2e, elle complète la 1re) et objectif à 12 mois. */
+function detailsDe(cle, idx) {
+  idx = idx || {};
+  const ordre = PRIORITE_DETAILS[cle] || PRIORITE_DETAILS.autre;
+  const out = [];
+  for (let i = 0; i < ordre.length && !out.length; i++) {
+    const k = ordre[i], r = idx[k];
+    if (r === undefined || !DETAILS_SMS[k] || !DETAILS_SMS[k][r]) continue;
+    out.push(k === 'm_tente' ? DETAILS_SMS[k][r] + SUFFIXE_TENTE : DETAILS_SMS[k][r]);
+  }
+  if (!out.length) return out;
+  if (idx.m_duree !== undefined && DETAILS_SMS.m_duree[idx.m_duree]) { out.push(DETAILS_SMS.m_duree[idx.m_duree]); return out; }
+  for (let i = 0; i < ordre.length && out.length < 2; i++) {
+    const k = ordre[i], r = idx[k];
+    if (r === undefined || !DETAILS_SMS[k] || !DETAILS_SMS[k][r]) continue;
+    const t = k === 'm_tente' ? DETAILS_SMS[k][r] + SUFFIXE_TENTE : DETAILS_SMS[k][r];
+    if (out.indexOf(t) < 0) out.push(t);
+  }
+  return out;
+}
+function objectifDe(idx) {
+  const r = idx ? idx.m_12mois : undefined;
+  return r !== undefined && OBJECTIFS_SMS[r] ? OBJECTIF_AVEC.replace('{{x}}', OBJECTIFS_SMS[r]) : OBJECTIF_SANS;
+}
 function profilSms(lead, cfg) {
-  const cle = cleProfil(lead);
-  return { cle: cle, accroche: (cfg.accroches && cfg.accroches[cle]) || DEFAUTS.accroches[cle] };
+  let p = null;
+  try { p = PQ.profilDe(lead || {}); } catch (e) { p = null; }
+  const cle = cleProfil(lead, p);
+  const idx = (p && p.miroirsIdx) || {};
+  return { cle: cle, accroche: (cfg.accroches && cfg.accroches[cle]) || DEFAUTS.accroches[cle],
+    details: detailsDe(cle, idx), objectif: objectifDe(idx) };
+}
+/* Profil d'exemple pour l'essai : l'accroche choisie et des réponses typiques. */
+function profilExemple(cle, cfg) {
+  const idx = { m_marge: 0, m_sommeil: 0, m_2semaines: 0, m_autonome: 0, m_consignes: 0, m_charge: 0, m_levier: 0,
+    m_heures: 0, m_rythme: 1, m_duree: 1, m_tente: 0 };
+  const obj = { rentabilite: 0, operationnel: 1, vie: 2, equipe: 3, plafond: 1 };
+  if (obj[cle] !== undefined) idx.m_12mois = obj[cle];
+  const sans = cle === 'questionnaire' || cle === 'aucune';
+  return { cle: cle, accroche: (cfg.accroches && cfg.accroches[cle]) || DEFAUTS.accroches[cle],
+    details: sans ? [] : detailsDe(cle, idx), objectif: sans ? OBJECTIF_SANS : objectifDe(idx) };
 }
 
 /* Typographie collée par erreur → équivalent GSM (sinon le SMS entier passe
@@ -215,9 +304,34 @@ function variablesInconnues(t) {
   return out;
 }
 /* Texte d'un SMS tel qu'il partirait (lien réel ou lien type de 37 caractères). */
+/* Core.remplir garde une variable vide telle quelle : {{detail}} vide = rien. */
+function remplirNrp(t, v) {
+  return Core.remplir(t, v).replace(/\{\{\s*(detail|objectif)\s*\}\}/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
+}
+/* Caractère hors alphabet GSM (prénom « Françoise », « Jérôme »…) → sa lettre
+   de base, pour que le SMS reste en GSM. */
+function gsm(t) {
+  return String(t || '').split('').map(function (ch) {
+    if (!Core.segmentsSms(ch).unicode) return ch;
+    const b = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return b && !Core.segmentsSms(b).unicode ? b : '';
+  }).join('');
+}
+/* Valeurs des variables, ajustées pour tenir en SEGMENTS_MAX segments :
+   on retire la 2e phrase de détail, puis la 1re, puis l'objectif. */
+function valeursSms(gabarit, lead, setterNom, prof, lien) {
+  const det = (prof.details || []).slice(0, 2);
+  const essais = [[det, prof.objectif], [det.slice(0, 1), prof.objectif], [[], prof.objectif], [[], OBJECTIF_SANS]];
+  let v = null;
+  for (let i = 0; i < essais.length; i++) {
+    v = { prenom: Core.prenom(lead), setter: setterNom, accroche: prof.accroche, detail: essais[i][0].join(' '),
+      objectif: essais[i][1] || OBJECTIF_SANS, lien_rdv: lien || 'https://team.alteore.com/r/AbCdEfGhIj' };
+    if (Core.segmentsSms(gsm(nettoyerSms(remplirNrp(gabarit, v)))).segments <= SEGMENTS_MAX) return v;
+  }
+  return v;
+}
 function texteSms(e, lead, setterNom, prof, lien) {
-  return nettoyerSms(Core.remplir(e.texte, { prenom: Core.prenom(lead), setter: setterNom, accroche: prof.accroche,
-    lien_rdv: lien || 'https://team.alteore.com/r/AbCdEfGhIj' }));
+  return gsm(nettoyerSms(remplirNrp(e.texte, valeursSms(e.texte, lead, setterNom, prof, lien))));
 }
 
 function texteVersHtml(t) {
@@ -393,13 +507,14 @@ async function envoyerEtape(lead, etape, setterNom, cfg, relCfg, test, vers, pro
   const e = cfg.etapes[etape];
   prof = prof || profilSms(lead, cfg);
   const lien = await lienSetter(lead.id || null, test);
-  const v = { prenom: Core.prenom(lead), setter: setterNom, lien_rdv: lien, accroche: prof.accroche };
+  const v = { prenom: Core.prenom(lead), setter: setterNom, lien_rdv: lien, accroche: prof.accroche,
+    detail: (prof.details || []).join(' '), objectif: prof.objectif || OBJECTIF_SANS };
   const texte = texteSms(e, lead, setterNom, prof, lien);
   const out = { lien: lien, texte: texte, variante: prof.cle };
   out.sms = await R.envoyerSms(texte, (vers && vers.tel) || Core.telephoneE164(lead.telephone), { source: 'nrp_sms' });
   if (etape === 'final' && e.email !== false && out.sms.ok) {
     const email = (vers && vers.email) || lead.email;
-    if (email) out.email = await envoyerEmail(Core.remplir(e.objet, v), Core.remplir(e.texteEmail, v), email, relCfg.emailCompte);
+    if (email) out.email = await envoyerEmail(remplirNrp(e.objet, v), remplirNrp(e.texteEmail, v), email, relCfg.emailCompte);
   }
   return out;
 }
@@ -574,12 +689,19 @@ async function test(b, auth) {
   const etape = b && b.etape === 'final' ? 'final' : 'nrp1';
   const cfg = await config();
   const vk = b && ACCROCHES.indexOf(b.variante) >= 0 ? b.variante : 'plafond';
-  const prof = { cle: vk, accroche: cfg.accroches[vk] };
+  const prof = profilExemple(vk, cfg);
   const relCfg = await R.config();
   const tel = Core.telephoneE164(relCfg.testTelephone);
   if (!tel) return { ok: false, code: 400, error: 'Renseigne ton portable de test dans Relances → Réglages.' };
   const lead = { id: null, prenom: 'Julie', nom: 'Julie Test', telephone: tel, email: relCfg.testEmail || '' };
-  const r = await envoyerEtape(lead, etape, premierMot(auth.name || auth.email || 'Anthony'), cfg, relCfg, true,
+  /* Expéditeur : le prénom de l'admin dans l'équipe, sinon le setter de
+     repli, sinon un prénom type. Jamais une adresse e-mail. */
+  const liste = await R.membres();
+  let moi = null;
+  for (let i = 0; i < liste.length && !moi; i++) if (auth.uid && liste[i].uid === auth.uid) moi = liste[i];
+  const repli = relCfg.setterRepli ? R.membre(liste, relCfg.setterRepli) : null;
+  const setterNom = premierMot(moi && moi.nom) || premierMot(repli && repli.nom) || premierMot(auth.name) || 'Valentin';
+  const r = await envoyerEtape(lead, etape, setterNom, cfg, relCfg, true,
     { tel: tel, email: relCfg.testEmail || '' }, prof);
   return { ok: r.sms.ok, error: r.sms.ok ? null : r.sms.erreur, texte: r.texte, email: r.email || null };
 }
@@ -608,4 +730,4 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports._test = { ETAPE_DE, DEFAUTS, motifExclusion, config, cleProfil, profilSms, nettoyerSms, texteSms, statistiques };
+module.exports._test = { ETAPE_DE, DEFAUTS, motifExclusion, config, cleProfil, profilSms, profilExemple, detailsDe, nettoyerSms, texteSms, gsm, statistiques };
