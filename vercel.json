@@ -253,7 +253,7 @@
       "src": "^/rdv-sms/?$",
       "status": 302,
       "headers": {
-        "Location": "/f/2RsHx0PBsrNyY2F8F9vw?utm_source=activecampaign&utm_medium=sms&utm_campaign=postoptin_elite",
+        "Location": "/booking.html?type=call_strat_phenix_all&utm_source=activecampaign&utm_medium=sms&utm_campaign=postoptin_elite",
         "Cache-Control": "no-store"
       }
     },
