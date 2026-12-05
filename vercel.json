@@ -250,6 +250,14 @@
       "dest": "/api/offre-lien?c=$1"
     },
     {
+      "src": "^/rdv-sms/?$",
+      "status": 302,
+      "headers": {
+        "Location": "/f/2RsHx0PBsrNyY2F8F9vw?utm_source=activecampaign&utm_medium=sms&utm_campaign=postoptin_elite",
+        "Cache-Control": "no-store"
+      }
+    },
+    {
       "src": "^/f/([A-Za-z0-9_-]+)/?$",
       "dest": "/alteoforms-render.html"
     }
