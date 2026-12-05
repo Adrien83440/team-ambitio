@@ -47,6 +47,9 @@ jobs:
           ls -d /Applications/Xcode*.app
       - name: Générer le projet
         run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Projet généré dans le journal (l'agent le recopie dans le dépôt pour Xcode Cloud)
+        run: |
+          cd ios && echo "PROJET_DEBUT"; tar czf - TeamApp.xcodeproj | base64 | tr -d '\n'; echo; echo "PROJET_FIN"
       - name: Compiler pour le simulateur
         run: |
           cd ios
