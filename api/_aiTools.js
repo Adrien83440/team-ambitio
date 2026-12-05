@@ -803,10 +803,10 @@ const TOOLS = [
   },
   {
     name: 'ai_usage',
-    description: 'Consommation de l\'IA ce mois-ci, mois de Paris (coût en dollars, nombre d\'appels, par tâche).',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false },
-    run: async function () {
-      const k = SC.moisParis(Date.now());
+    description: 'Consommation de l\'IA d\'un mois de Paris (défaut : ce mois-ci) : coût en dollars, nombre d\'appels, par tâche.',
+    input_schema: { type: 'object', properties: { mois: { type: 'string', description: 'AAAA-MM (défaut : mois en cours)' } }, additionalProperties: false },
+    run: async function (i) {
+      const k = (i && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(i.mois || ''))) ? String(i.mois) : SC.moisParis(Date.now());
       const s = await db.collection('ai_usage_months').doc(k).get();
       const out = s.exists ? Object.assign({}, s.data()) : { month: k, costUsd: 0, calls: 0 };
       out.definitions = definitions({ costUsd: 'conso_ia' });
