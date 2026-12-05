@@ -744,6 +744,14 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   `_config/nrp_sms` : `actif` FAUX et `modeTest` VRAI par défaut (seul le portable de test de `_config/relances` reçoit, le reste
   est noté `aBlanc`) ; production = « PRODUCTION » tapé. Données Admin SDK seul : `nrp_sms/{leadId}`, `nrp_sms_compteurs/{jour}`.
   Sur la fiche : ajouts `communications` (`source: 'nrp_sms'`) et `timeline_history`. Aucun WhatsApp avant RDV (décision du 10/08).
+  **Personnalisation (05/12/2026, 2e demande d'Adrien)** : `{{accroche}}` = UNE phrase tirée du questionnaire par des règles FIXES
+  (jamais d'IA, les SMS partent sans relecture) : réponse à « Qu'est-ce qui vous pèse le plus ? » (5 douleurs), sinon
+  `quiz.pilier_prioritaire` (4 piliers), sinon « a rempli un questionnaire », sinon neutre ; textes modifiables
+  (`_config/nrp_sms.accroches`). La lecture de la douleur vit dans `api/_profilQuiz.js` (sortie telle quelle de
+  `_parcoursSuite.js`, qui l'importe : une seule règle pour les séquences d'après-RDV et les SMS). Textes en alphabet GSM
+  (ni ê, ç, ’, « ») : 2 segments au lieu de 5 ; typographie collée remplacée à l'envoi (`nettoyerSms`). Chaque envoi porte
+  `variante` ; l'onglet compte par étape × accroche envoyés → lien ouvert (`relance_liens.clics`) → RDV pris sous 14 jours
+  (au dernier SMS parti avant le RDV) ; la simulation montre le texte exact de chaque prospect.
 - **Qualité par pub + API Conversions Meta (12/11/2026, brief « Outil 2 »)** :
   - **Capture** : à chaque opt-in, bloc `leads/{id}.metaIds` (eventId du Lead navigateur, `fbp`/`fbc`,
     fbclid, user-agent, IP si appel direct, ad/adset/campaign id, `allowed` = pixel autorisé chez ce

@@ -32,7 +32,24 @@
 // RÉGLAGES `_config/nrp_sms` (Admin SDK seul) : actif (FAUX par défaut),
 // modeTest (VRAI par défaut : seul le téléphone de test de _config/relances
 // reçoit ; les autres fiches sont notées « à blanc »), plafondJour, maxAgeJours,
-// etapes.{nrp1,final}.{actif,texte}, etapes.final.{email,objet,texteEmail}.
+// etapes.{nrp1,final}.{actif,texte}, etapes.final.{email,objet,texteEmail},
+// accroches.{clé} (phrase personnalisée, voir plus bas).
+//
+// PERSONNALISATION (05/12/2026, demande d'Adrien : « que les SMS fassent
+// prendre RDV et soient adaptés à chaque personne ») : {{accroche}} = UNE
+// phrase qui reprend ce que le prospect a répondu, par des règles FIXES
+// (jamais d'IA : ces SMS partent sans relecture). Ordre :
+//   1. sa réponse à « Qu'est-ce qui vous pèse le plus ? » (même lecture que
+//      les séquences d'après-RDV : api/_profilQuiz.js) ;
+//   2. sinon le pilier prioritaire de l'ancien diagnostic (quiz.pilier_prioritaire) ;
+//   3. sinon « j'ai lu vos réponses » s'il a rempli un questionnaire ;
+//   4. sinon une phrase neutre.
+// La clé retenue (`variante`) est notée sur chaque envoi : l'onglet compte,
+// par étape et par accroche, SMS envoyés → liens ouverts → RDV pris, pour
+// garder les phrases qui font réserver.
+// Textes écrits en alphabet GSM (ni ê, ç, ’ ni « ») : un SMS reste à
+// 2 segments au lieu de 5 ; la typographie collée par erreur est remplacée
+// à l'envoi (nettoyerSms).
 // Production = « PRODUCTION » tapé. Page : admin-relances.html, onglet 📞.
 //
 // DONNÉES (Admin SDK seul, aucune règle Firestore) :
@@ -55,6 +72,7 @@ const { requireAdmin } = require('./_verifyFirebaseAuth');
 const parseBody = require('./_parseBody');
 const { phoneNormalized } = require('./_leadLookup');
 const R = require('./_relances');
+const PQ = require('./_profilQuiz');
 
 const Core = R.Core;
 const FV = admin.firestore.FieldValue;
@@ -75,21 +93,46 @@ const DEFAUTS = {
   etapes: {
     nrp1: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler suite à votre questionnaire, sans réussir à vous joindre. Si c\'est plus simple pour vous, choisissez directement un créneau ici : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} Un expert peut faire le point avec vous en 30 min, c\'est offert. Choisissez votre créneau ici : {{lien_rdv}}',
     },
     final: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister. Votre appel offert avec un expert reste possible : choisissez simplement un créneau ici : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister, c\'est mon dernier message. {{accroche}} Si le sujet compte toujours pour vous, réservez vos 30 min offertes avec un expert ici : {{lien_rdv}}',
       email: true,
       objet: 'Votre appel offert, {{prenom}}',
-      texteEmail: 'Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone suite à votre questionnaire, sans succès.\n\nJe ne vais pas insister. Si vous souhaitez faire le point sur votre entreprise avec un expert (30 minutes, offert), choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily',
+      texteEmail: 'Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} C\'est exactement le genre de sujet qu\'un expert peut regarder avec vous.\n\nJe ne vais pas insister. Si vous souhaitez faire le point sur votre entreprise avec un expert (30 minutes, offert), choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily',
     },
+  },
+  /* {{accroche}} : une phrase par profil (voir profilSms). Modifiables dans
+     l'onglet ; une clé vide reprend le texte par défaut. */
+  accroches: {
+    rentabilite: 'Vous nous avez dit faire du chiffre sans qu\'il vous en reste assez à la fin.',
+    operationnel: 'Vous nous avez dit que l\'opérationnel vous prend tout votre temps.',
+    vie: 'Vous nous avez dit que votre entreprise a avalé votre vie.',
+    equipe: 'Vous nous avez dit que vos salariés viennent vous voir pour tout.',
+    plafond: 'Vous nous avez dit que votre chiffre d\'affaires plafonne.',
+    delegation: 'Votre diagnostic montre que la délégation est votre premier levier.',
+    systematisation: 'Votre diagnostic montre que structurer votre organisation est votre premier levier.',
+    pilotage: 'Votre diagnostic montre que piloter avec les bons chiffres est votre premier levier.',
+    croissance: 'Votre diagnostic montre que la croissance commerciale est votre premier levier.',
+    questionnaire: 'J\'ai lu vos réponses au questionnaire.',
+    aucune: 'Vous avez demandé à échanger avec notre équipe.',
   },
 };
 
+/* Libellés des accroches (onglet, statistiques). */
+const LIB_ACCROCHE = {
+  rentabilite: 'Pèse le plus : rentabilité', operationnel: 'Pèse le plus : noyé dans l\'opérationnel', vie: 'Pèse le plus : entreprise qui avale sa vie',
+  equipe: 'Pèse le plus : salariés qui remontent tout', plafond: 'Pèse le plus : chiffre qui plafonne',
+  delegation: 'Diagnostic : délégation', systematisation: 'Diagnostic : systématisation', pilotage: 'Diagnostic : pilotage',
+  croissance: 'Diagnostic : croissance', questionnaire: 'Questionnaire sans réponse reconnue', aucune: 'Sans questionnaire',
+};
+const ACCROCHES = Object.keys(DEFAUTS.accroches);
+const VARIABLES_NRP = ['prenom', 'setter', 'lien_rdv', 'accroche'];
+
 const CHAMPS = ['nom', 'prenom', 'fullName', 'telephone', 'email', 'stage', 'status', 'isClient', 'clientSince',
   'assignedTo', 'createdAt', 'importedCreatedAt', 'dateWebinaire', 'lastOptinAt', 'smsOptedOut', 'smsOptOut',
-  '_merged', 'followUps'];
+  '_merged', 'followUps', 'quiz', 'formAnswers'];
 
 /* ── Réglages ──────────────────────────────────────────────────────────── */
 async function config() {
@@ -99,7 +142,12 @@ async function config() {
   ['nrp1', 'final'].forEach(function (k) {
     etapes[k] = Object.assign({}, DEFAUTS.etapes[k], (d.etapes && d.etapes[k]) || {});
   });
-  return Object.assign({}, DEFAUTS, d, { etapes: etapes });
+  const accroches = {};
+  ACCROCHES.forEach(function (k) {
+    const v = d.accroches && typeof d.accroches[k] === 'string' ? d.accroches[k].trim() : '';
+    accroches[k] = v || DEFAUTS.accroches[k];
+  });
+  return Object.assign({}, DEFAUTS, d, { etapes: etapes, accroches: accroches });
 }
 
 function checkCron(req) {
@@ -129,6 +177,48 @@ function motifExclusion(l, ctx, now) {
 
 function cle(k, v) { const o = {}; o[k] = v; return o; }
 function premierMot(s) { return String(s || '').trim().split(/\s+/)[0] || ''; }
+
+/* Profil SMS d'une fiche : { cle, accroche }. Règles fixes, ordre en tête. */
+function sansAccent(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+const PILIERS = { delegation: 'delegation', systematisation: 'systematisation', pilotage: 'pilotage', croissance: 'croissance' };
+function cleProfil(lead) {
+  let p = null;
+  try { p = PQ.profilDe(lead || {}); } catch (e) { p = null; }
+  if (p && p.douleur && DEFAUTS.accroches[p.douleur]) return p.douleur;
+  const q = lead && lead.quiz && typeof lead.quiz === 'object' ? lead.quiz : null;
+  const pil = q ? PILIERS[sansAccent(q.pilier_prioritaire)] : null;
+  if (pil) return pil;
+  const aRepondu = (q && Array.isArray(q.reponses) && q.reponses.length > 0)
+    || (Array.isArray(lead && lead.formAnswers) && lead.formAnswers.length > 0);
+  return aRepondu ? 'questionnaire' : 'aucune';
+}
+function profilSms(lead, cfg) {
+  const cle = cleProfil(lead);
+  return { cle: cle, accroche: (cfg.accroches && cfg.accroches[cle]) || DEFAUTS.accroches[cle] };
+}
+
+/* Typographie collée par erreur → équivalent GSM (sinon le SMS entier passe
+   en Unicode : 70 caractères par segment au lieu de 160). */
+function nettoyerSms(t) {
+  return String(t || '')
+    .replace(/[\u2018\u2019\u02BC\u00B4]/g, '\'').replace(/[\u00AB\u00BB\u201C\u201D]/g, '"')
+    .replace(/\u2026/g, '...').replace(/[\u2013\u2014]/g, '-').replace(/[\u00A0\u202F\u2009]/g, ' ')
+    .replace(/\u0153/g, 'oe').replace(/\u0152/g, 'OE')
+    .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,])/g, '$1').trim();
+}
+function variablesInconnues(t) {
+  const out = [], re = /\{\{\s*([a-z_0-9]+)\s*\}\}/g;
+  let m;
+  while ((m = re.exec(String(t || ''))) !== null) if (VARIABLES_NRP.indexOf(m[1]) < 0 && out.indexOf(m[1]) < 0) out.push(m[1]);
+  return out;
+}
+/* Texte d'un SMS tel qu'il partirait (lien réel ou lien type de 37 caractères). */
+function texteSms(e, lead, setterNom, prof, lien) {
+  return nettoyerSms(Core.remplir(e.texte, { prenom: Core.prenom(lead), setter: setterNom, accroche: prof.accroche,
+    lien_rdv: lien || 'https://team.alteore.com/r/AbCdEfGhIj' }));
+}
 
 function texteVersHtml(t) {
   const esc = String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -243,7 +333,7 @@ async function passage(opts) {
     const choix = R.typePourSetter(types, c.l.assignedTo, relCfg.setterRepli);
     const m = choix ? R.membre(liste, choix.setter) : null;
     if (!choix || !m) { ecarter('sans_lien_setter'); return; }
-    aTraiter.push({ l: c.l, etape: c.etape, setter: premierMot(m.nom), setterSlug: choix.setter, etat: e });
+    aTraiter.push({ l: c.l, etape: c.etape, setter: premierMot(m.nom), setterSlug: choix.setter, etat: e, prof: profilSms(c.l, cfg) });
   });
   res.dus = aTraiter.length;
 
@@ -251,13 +341,18 @@ async function passage(opts) {
     const a = aTraiter[i];
     const tel = Core.telephoneE164(a.l.telephone);
     const estTest = res.modeTest && !(testTel && tel === testTel);
-    const ligne = { leadId: a.l.id, nom: a.l.nom || '', etape: a.etape, setter: a.setter };
-    if (dry) { (estTest ? res.aBlanc : res.envoyes).push(ligne); continue; }
+    const ligne = { leadId: a.l.id, nom: a.l.nom || '', etape: a.etape, setter: a.setter, variante: a.prof.cle };
+    if (dry) {
+      ligne.texte = texteSms(cfg.etapes[a.etape], a.l, a.setter, a.prof, null);
+      ligne.segments = Core.segmentsSms(ligne.texte).segments;
+      (estTest ? res.aBlanc : res.envoyes).push(ligne);
+      continue;
+    }
     if (envoisJour >= plafond) { res.plafondAtteint = true; break; }
 
     const ref = db.collection('nrp_sms').doc(a.l.id);
     if (estTest) {
-      await ref.set({ aBlanc: cle(a.etape, now), dernierMotif: 'mode_test' }, { merge: true });
+      await ref.set({ aBlanc: cle(a.etape, now), dernierMotif: 'mode_test', variante: a.prof.cle }, { merge: true });
       res.aBlanc.push(ligne);
       continue;
     }
@@ -272,12 +367,13 @@ async function passage(opts) {
     });
     if (!pris) { ecarter('deja_fait'); continue; }
 
-    const r = await envoyerEtape(a.l, a.etape, a.setter, cfg, relCfg, false);
+    const r = await envoyerEtape(a.l, a.etape, a.setter, cfg, relCfg, false, null, a.prof);
     if (r.sms.ok) {
       envoisJour++;
       await ref.set({
         envois: cle(a.etape, { etat: 'envoye', at: Date.now(), sid: r.sms.id || null, setter: a.setterSlug,
-          email: r.email ? (r.email.ok ? 'envoye' : r.email.erreur) : null, lien: r.lien }),
+          email: r.email ? (r.email.ok ? 'envoye' : r.email.erreur) : null, lien: r.lien,
+          variante: a.prof.cle, segments: Core.segmentsSms(r.texte).segments }),
         dernierEnvoiA: Date.now(), dernierMotif: null, nom: a.l.nom || '',
       }, { merge: true });
       await tracer(a.l.id, a.etape, r);
@@ -293,12 +389,13 @@ async function passage(opts) {
 }
 
 /* Envoie une étape (SMS, + e-mail pour la dernière). */
-async function envoyerEtape(lead, etape, setterNom, cfg, relCfg, test, vers) {
+async function envoyerEtape(lead, etape, setterNom, cfg, relCfg, test, vers, prof) {
   const e = cfg.etapes[etape];
+  prof = prof || profilSms(lead, cfg);
   const lien = await lienSetter(lead.id || null, test);
-  const v = { prenom: Core.prenom(lead), setter: setterNom, lien_rdv: lien };
-  const texte = Core.remplir(e.texte, v);
-  const out = { lien: lien, texte: texte };
+  const v = { prenom: Core.prenom(lead), setter: setterNom, lien_rdv: lien, accroche: prof.accroche };
+  const texte = texteSms(e, lead, setterNom, prof, lien);
+  const out = { lien: lien, texte: texte, variante: prof.cle };
   out.sms = await R.envoyerSms(texte, (vers && vers.tel) || Core.telephoneE164(lead.telephone), { source: 'nrp_sms' });
   if (etape === 'final' && e.email !== false && out.sms.ok) {
     const email = (vers && vers.email) || lead.email;
@@ -322,7 +419,7 @@ async function tracer(leadId, etape, r) {
       communications: FV.arrayUnion.apply(FV, comms),
       timeline_history: FV.arrayUnion({
         text: '📞 SMS automatique après NRP — ' + (etape === 'final' ? 'dernier essai' + (r.email && r.email.ok ? ' (+ e-mail)' : '') : '1er SMS')
-          + ' avec le lien de réservation du setter',
+          + ' avec le lien de réservation du setter' + (r.variante ? ' (accroche : ' + (LIB_ACCROCHE[r.variante] || r.variante) + ')' : ''),
         date: R.dateFr(), color: '#a78bfa',
       }),
     });
@@ -331,25 +428,83 @@ async function tracer(leadId, etape, r) {
   }
 }
 
+/* ── Ce qui fait réserver : envoyés → liens ouverts → RDV, par accroche ──
+   30 derniers jours. Un RDV pris APRÈS un SMS (14 jours au plus) est compté
+   au DERNIER SMS parti avant lui ; un RDV par SMS au plus. */
+const FENETRE_RDV_MS = 14 * JOUR_MS;
+function jetonDe(url) { const m = /\/r\/([A-Za-z0-9]+)/.exec(String(url || '')); return m ? m[1] : null; }
+async function statistiques(now) {
+  now = now || Date.now();
+  const depuis = now - 30 * JOUR_MS;
+  const snap = await db.collection('nrp_sms').where('dernierEnvoiA', '>=', depuis).limit(1500).get().catch(function () { return null; });
+  const envois = [];
+  if (snap) snap.forEach(function (d) {
+    const ev = (d.data() || {}).envois || {};
+    ['nrp1', 'final'].forEach(function (k) {
+      const e = ev[k];
+      if (!e || e.etat !== 'envoye' || !(+e.at >= depuis)) return;
+      envois.push({ leadId: d.id, etape: k, variante: e.variante || 'avant', at: +e.at, jeton: jetonDe(e.lien), clic: false, rdv: false });
+    });
+  });
+  /* Liens ouverts. */
+  const jetons = envois.map(function (x) { return x.jeton; }).filter(Boolean);
+  const clics = {};
+  for (let i = 0; i < jetons.length; i += 300) {
+    const docs = await db.getAll.apply(db, jetons.slice(i, i + 300).map(function (t) { return db.collection('relance_liens').doc(t); }));
+    docs.forEach(function (s) { if (s.exists && (+(s.data() || {}).clics || 0) > 0) clics[s.id] = true; });
+  }
+  envois.forEach(function (x) { x.clic = !!(x.jeton && clics[x.jeton]); });
+  /* RDV pris après le SMS. */
+  const parLead = {};
+  envois.forEach(function (x) { (parLead[x.leadId] = parLead[x.leadId] || []).push(x); });
+  const ids = Object.keys(parLead);
+  for (let i = 0; i < ids.length; i += 30) {
+    const bs = await db.collection('bookings').where('leadId', 'in', ids.slice(i, i + 30)).get().catch(function () { return null; });
+    if (!bs) continue;
+    bs.forEach(function (d) {
+      const b = d.data() || {};
+      const t = Core.msDe(b.createdAt);
+      const liste = (parLead[b.leadId] || []).slice().sort(function (a, c) { return c.at - a.at; });
+      for (let k = 0; k < liste.length; k++) {
+        if (liste[k].at <= t && t - liste[k].at <= FENETRE_RDV_MS) { liste[k].rdv = true; break; }
+      }
+    });
+  }
+  const lignes = {};
+  envois.forEach(function (x) {
+    const k = x.etape + '|' + x.variante;
+    const l = lignes[k] = lignes[k] || { etape: x.etape, variante: x.variante, libelle: LIB_ACCROCHE[x.variante] || 'Avant la personnalisation',
+      envoyes: 0, cliques: 0, rdv: 0 };
+    l.envoyes++;
+    if (x.clic) l.cliques++;
+    if (x.rdv) l.rdv++;
+  });
+  return Object.keys(lignes).map(function (k) { return lignes[k]; })
+    .sort(function (a, b) { return a.etape === b.etape ? b.envoyes - a.envoyes : (a.etape === 'nrp1' ? -1 : 1); });
+}
+
 /* ── Page admin ────────────────────────────────────────────────────────── */
 async function etat() {
   const cfg = await config();
   const relCfg = await R.config();
   const jour = Core.aujourdhui();
-  const [c, derniers] = await Promise.all([
+  const [c, derniers, stats] = await Promise.all([
     db.collection('nrp_sms_compteurs').doc(jour).get(),
     db.collection('nrp_sms').orderBy('dernierEnvoiA', 'desc').limit(40).get().catch(function () { return null; }),
+    statistiques().catch(function (e) { console.warn('[nrp-sms] stats', e && e.message); return null; }),
   ]);
   const liste = [];
   if (derniers) derniers.forEach(function (d) {
     const x = d.data() || {};
     const ev = x.envois || {};
+    const dernier = ev.final || ev.nrp1 || {};
     liste.push({ leadId: d.id, nom: x.nom || '', nrp1: ev.nrp1 ? ev.nrp1.at : null, final: ev.final ? ev.final.at : null,
-      email: ev.final ? ev.final.email : null, at: x.dernierEnvoiA || null });
+      email: ev.final ? ev.final.email : null, at: x.dernierEnvoiA || null,
+      variante: dernier.variante ? (LIB_ACCROCHE[dernier.variante] || dernier.variante) : null });
   });
   return { ok: true, config: cfg, defauts: DEFAUTS, envoisAujourdhui: c.exists ? (+(c.data() || {}).envois || 0) : 0,
     testTelephone: relCfg.testTelephone || '', testEmail: relCfg.testEmail || '', plage: { debut: relCfg.heureDebut, fin: relCfg.heureFin },
-    derniers: liste };
+    derniers: liste, stats: stats, libAccroches: LIB_ACCROCHE, ordreAccroches: ACCROCHES };
 }
 
 async function majConfig(b, auth) {
@@ -385,6 +540,8 @@ async function majConfig(b, auth) {
         if (!t) return;
         if (Core.contientPrix(t)) erreurs.push('Le texte ' + f + ' (' + k + ') contient un prix.');
         if (f !== 'objet' && f !== 'texteEmail' && t.indexOf('{{lien_rdv}}') < 0) erreurs.push('Le SMS ' + k + ' doit contenir {{lien_rdv}}.');
+        const inc = variablesInconnues(t);
+        if (inc.length) erreurs.push('Variable inconnue dans ' + f + ' (' + k + ') : {{' + inc.join('}}, {{') + '}}.');
         o[f] = t.slice(0, 2000);
       });
       if (k === 'final' && typeof x.email === 'boolean') o.email = x.email;
@@ -392,6 +549,18 @@ async function majConfig(b, auth) {
     });
     if (erreurs.length) return { ok: false, code: 400, error: erreurs.join(' ') };
     if (Object.keys(et).length) patch.etapes = Object.assign({}, cfg.etapes, et);
+  }
+  if (p.accroches && typeof p.accroches === 'object') {
+    const ac = {}, erreurs = [];
+    ACCROCHES.forEach(function (k) {
+      if (typeof p.accroches[k] !== 'string') return;
+      const t = p.accroches[k].trim().slice(0, 300);
+      if (Core.contientPrix(t)) erreurs.push('L\'accroche « ' + (LIB_ACCROCHE[k] || k) + ' » contient un prix.');
+      if (/\{\{/.test(t)) erreurs.push('Pas de variable dans une accroche (' + (LIB_ACCROCHE[k] || k) + ').');
+      ac[k] = t; /* vide = texte par défaut */
+    });
+    if (erreurs.length) return { ok: false, code: 400, error: erreurs.join(' ') };
+    patch.accroches = ac;
   }
   patch.majA = Date.now();
   patch.majPar = auth.email || auth.uid || null;
@@ -404,12 +573,14 @@ async function majConfig(b, auth) {
 async function test(b, auth) {
   const etape = b && b.etape === 'final' ? 'final' : 'nrp1';
   const cfg = await config();
+  const vk = b && ACCROCHES.indexOf(b.variante) >= 0 ? b.variante : 'plafond';
+  const prof = { cle: vk, accroche: cfg.accroches[vk] };
   const relCfg = await R.config();
   const tel = Core.telephoneE164(relCfg.testTelephone);
   if (!tel) return { ok: false, code: 400, error: 'Renseigne ton portable de test dans Relances → Réglages.' };
   const lead = { id: null, prenom: 'Julie', nom: 'Julie Test', telephone: tel, email: relCfg.testEmail || '' };
   const r = await envoyerEtape(lead, etape, premierMot(auth.name || auth.email || 'Anthony'), cfg, relCfg, true,
-    { tel: tel, email: relCfg.testEmail || '' });
+    { tel: tel, email: relCfg.testEmail || '' }, prof);
   return { ok: r.sms.ok, error: r.sms.ok ? null : r.sms.erreur, texte: r.texte, email: r.email || null };
 }
 
@@ -437,4 +608,4 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports._test = { ETAPE_DE, DEFAUTS, motifExclusion, config };
+module.exports._test = { ETAPE_DE, DEFAUTS, motifExclusion, config, cleProfil, profilSms, nettoyerSms, texteSms, statistiques };
