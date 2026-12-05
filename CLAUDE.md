@@ -1041,7 +1041,15 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   « déplacer » / réponse ambiguë → alerte setter, `whatsapp-webhook.js` → `surReponseWhatsapp`) — **lecture des réponses (03/12/2026, après une erreur réelle)** : report reconnu SEULEMENT s'il vient du prospect (action de report ou indisponibilité à la 1re personne ; « Claire n'est plus disponible ? » ne compte pas), jamais d'accusé automatique si le message confirme quelque part ou dépasse 200 caractères (setter alerté, rien envoyé) ; l'accusé dit aujourd'hui / demain / lundi selon l'heure de Paris (`quandRappel`). RDV repris d'un membre parti (`bookings.transfertMembre`) : la veille, `{{2}}` devient « Anthony (je prends le relais de Claire) » (`expertAvecRelais`, même mot dans le SMS de repli) ⑤ SMS + lien
   COURT (`https://team.alteore.com/m/{code}`, 6 caractères, demande d'Adrien du 27/11/2026 : `lienCourt` de `_parcoursRdv.js`, code gardé dans `meet_codes/{code}` et `bookings.parcoursRdv.lienCourt`, ouvert par `api/meet-link.js` ; les e-mails gardent le lien suivi long)
   1 h avant ⑥ rattrapage +5 à +15 min si l'API Meet dit le prospect ABSENT (illisible → rien), SMS + alerte closer
-  (cloche `inbox_notifications`). Consultations concernées : `booking_config/_types[].notifications.parcoursRdv`
+  (cloche `inbox_notifications`) ⑦ **prospect SEUL dans la visio** (05/12/2026, cas réel : prospect entré à 10 h 28 pour
+  10 h, 20 min d'attente, closer hors ligne, rien n'était prévu pour ce cas — le ⑥ s'arrête dès que le prospect est là) :
+  de +3 à +45 min, prospect dans la salle sans aucun membre de l'équipe depuis 3 min (`salleSeuleDepuis`, jamais compté
+  avant l'heure du RDV, repart du départ du dernier membre sorti) → cloche + SMS depuis le 09 au closer (mobile de sa fiche
+  agenda, sinon fiche équipe, sinon compte), lien Meet BRUT ; toujours seul 5 min après → cloche + SMS aux admins actifs
+  (`users.role == 'admin'`). Étapes `salle_seule_closer` / `salle_seule_admins` (une fois par RDV), réglages
+  `_config/parcours_rdv.salleSeule` (`actif`, `apresMin` 3, `escaladeMin` 5, `jusquaMin` 45). Vaut aussi pour un RDV pris
+  avant l'activation ; suit le mode test du parcours. Pilotage affiche « 🚨 personne de l'équipe dans la salle ».
+  Consultations concernées : `booking_config/_types[].notifications.parcoursRdv`
   — le même drapeau efface les rappels de l'agenda dans les Cloud Functions (`_abParcoursRdvPrend` : confirmation
   e-mail/SMS, J-1, H-1), SEULEMENT pour les RDV que le parcours prend vraiment. Réglages `_config/parcours_rdv`
   (`actif` faux par défaut, `modeTest` vrai par défaut = seuls les RDV au téléphone / e-mail de test de
