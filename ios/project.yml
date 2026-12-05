@@ -1,0 +1,48 @@
+# Projet Xcode de l'app iPhone « Team Adrien&Emily » (05/12/2026).
+# Généré par XcodeGen sur le Mac de GitHub (.github/workflows/ios.yml) :
+# aucun fichier .xcodeproj dans le dépôt. Rien ici n'est servi par Vercel
+# (dossier ios/ dans .vercelignore).
+name: TeamApp
+options:
+  bundleIdPrefix: com.ambitiocorp
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+targets:
+  TeamApp:
+    type: application
+    platform: iOS
+    sources: [TeamApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ambitiocorp.team
+        PRODUCT_NAME: TeamApp
+        INFOPLIST_KEY_CFBundleDisplayName: "Team Adrien&Emily"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: TeamApp/Info.plist
+      properties:
+        CFBundleDisplayName: "Team Adrien&Emily"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: ""
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: "Le micro sert aux appels du Dialer et aux notes vocales."
+        NSCameraUsageDescription: "L'appareil photo sert à joindre une photo ou un document à une fiche."
+        NSPhotoLibraryUsageDescription: "Vos photos servent à joindre une image à une fiche."
+        LSApplicationQueriesSchemes: [whatsapp, tel, sms, mailto]
