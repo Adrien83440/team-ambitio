@@ -73,6 +73,14 @@ const parseBody = require('./_parseBody');
 const { phoneNormalized } = require('./_leadLookup');
 const R = require('./_relances');
 const PQ = require('./_profilQuiz');
+const PR = require('./_parcoursRdv');
+
+/* Expéditeur (05/12/2026, demande d'Adrien) : le nom « adrienemily », comme le
+   parcours RDV (service d'envoi Twilio de _config/twilio, numéro français
+   seulement). Non livré → renvoyé UNE fois depuis le 09 (repliNonLivres).
+   Le prospect ne peut pas répondre à ce nom : le SMS l'envoie au lien. */
+const NRP_EXPEDITEUR = 'adrienemily';
+const REPLI_APRES_MS = 3 * 60000, REPLI_AVANT_MS = 3 * 3600000;
 
 const Core = R.Core;
 const FV = admin.firestore.FieldValue;
@@ -93,11 +101,11 @@ const DEFAUTS = {
   etapes: {
     nrp1: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} {{detail}} {{objectif}} Votre créneau : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}},\nC\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler.\n\n{{accroche}} {{detail}}\n\n{{objectif}}\n\nVotre créneau :\n{{lien_rdv}}',
     },
     final: {
       actif: true,
-      texte: 'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre, c\'est mon dernier message. {{accroche}} {{detail}} {{objectif}} Si le sujet compte toujours : {{lien_rdv}}',
+      texte: 'Bonjour {{prenom}},\n{{setter}} à nouveau. Je n\'arrive pas à vous joindre, c\'est mon dernier message.\n\n{{accroche}} {{detail}}\n\n{{objectif}}\n\nSi le sujet compte toujours :\n{{lien_rdv}}',
       email: true,
       objet: 'Votre appel offert, {{prenom}}',
       texteEmail: 'Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} {{detail}}\n\nC\'est exactement le genre de sujet qu\'un expert peut regarder avec vous. {{objectif}}\n\nJe ne vais pas insister. Choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily',
@@ -123,8 +131,10 @@ const DEFAUTS = {
 /* Anciens textes par défaut (avant le 05/12/2026 midi) : un texte enregistré
    identique à l'un d'eux est remplacé par le nouveau texte par défaut. */
 const ANCIENS_TEXTES = {
-  nrp1: ['Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} Un expert peut faire le point avec vous en 30 min, c\'est offert. Choisissez votre créneau ici : {{lien_rdv}}'],
-  final: ['Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister, c\'est mon dernier message. {{accroche}} Si le sujet compte toujours pour vous, réservez vos 30 min offertes avec un expert ici : {{lien_rdv}}'],
+  nrp1: ['Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} {{detail}} {{objectif}} Votre créneau : {{lien_rdv}}',
+    'Bonjour {{prenom}}, c\'est {{setter}}, de l\'équipe d\'Adrien et Emily. J\'ai essayé de vous appeler. {{accroche}} Un expert peut faire le point avec vous en 30 min, c\'est offert. Choisissez votre créneau ici : {{lien_rdv}}'],
+  final: ['Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre, c\'est mon dernier message. {{accroche}} {{detail}} {{objectif}} Si le sujet compte toujours : {{lien_rdv}}',
+    'Bonjour {{prenom}}, {{setter}} à nouveau. Je n\'arrive pas à vous joindre et je ne veux pas insister, c\'est mon dernier message. {{accroche}} Si le sujet compte toujours pour vous, réservez vos 30 min offertes avec un expert ici : {{lien_rdv}}'],
   texteEmail: ['Bonjour {{prenom}},\n\nJ\'ai essayé de vous joindre plusieurs fois par téléphone, sans succès.\n\n{{accroche}} C\'est exactement le genre de sujet qu\'un expert peut regarder avec vous.\n\nJe ne vais pas insister. Si vous souhaitez faire le point sur votre entreprise avec un expert (30 minutes, offert), choisissez le créneau qui vous arrange ici :\n{{lien_rdv}}\n\nBelle journée,\n{{setter}}\nL\'équipe d\'Adrien et Emily'],
 };
 
@@ -295,7 +305,7 @@ function nettoyerSms(t) {
     .replace(/[\u2018\u2019\u02BC\u00B4]/g, '\'').replace(/[\u00AB\u00BB\u201C\u201D]/g, '"')
     .replace(/\u2026/g, '...').replace(/[\u2013\u2014]/g, '-').replace(/[\u00A0\u202F\u2009]/g, ' ')
     .replace(/\u0153/g, 'oe').replace(/\u0152/g, 'OE')
-    .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,])/g, '$1').trim();
+    .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,])/g, '$1').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 function variablesInconnues(t) {
   const out = [], re = /\{\{\s*([a-z_0-9]+)\s*\}\}/g;
@@ -306,7 +316,7 @@ function variablesInconnues(t) {
 /* Texte d'un SMS tel qu'il partirait (lien réel ou lien type de 37 caractères). */
 /* Core.remplir garde une variable vide telle quelle : {{detail}} vide = rien. */
 function remplirNrp(t, v) {
-  return Core.remplir(t, v).replace(/\{\{\s*(detail|objectif)\s*\}\}/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
+  return Core.remplir(t, v).replace(/\{\{\s*(detail|objectif)\s*\}\}/g, '').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n');
 }
 /* Caractère hors alphabet GSM (prénom « Françoise », « Jérôme »…) → sa lettre
    de base, pour que le SMS reste en GSM. */
@@ -392,6 +402,7 @@ async function passage(opts) {
     res.saute = 'photographie_faite';
     return res;
   }
+  if (!dry) res.replis = await repliNonLivres(now);
   if (!res.ouvert && !dry) { res.saute = 'hors_plage'; return res; }
 
   const jour = Core.aujourdhui(now);
@@ -485,7 +496,8 @@ async function passage(opts) {
     if (r.sms.ok) {
       envoisJour++;
       await ref.set({
-        envois: cle(a.etape, { etat: 'envoye', at: Date.now(), sid: r.sms.id || null, setter: a.setterSlug,
+        envois: cle(a.etape, { etat: 'envoye', at: Date.now(), sid: r.sms.id || null, expediteur: r.sms.expediteur || null,
+          texte: r.texte, setter: a.setterSlug,
           email: r.email ? (r.email.ok ? 'envoye' : r.email.erreur) : null, lien: r.lien,
           variante: a.prof.cle, segments: Core.segmentsSms(r.texte).segments }),
         dernierEnvoiA: Date.now(), dernierMotif: null, nom: a.l.nom || '',
@@ -502,6 +514,41 @@ async function passage(opts) {
   return res;
 }
 
+/* SMS « adrienemily » non livré par l'opérateur (statut Twilio undelivered /
+   failed, lu entre 3 min et 3 h après l'envoi) → renvoyé une fois depuis le 09,
+   au téléphone ACTUEL de la fiche. Trace : envois.{etape}.repli. */
+async function repliNonLivres(now) {
+  const out = [];
+  const snap = await db.collection('nrp_sms').where('dernierEnvoiA', '>=', now - REPLI_AVANT_MS).limit(200).get().catch(function () { return null; });
+  if (!snap) return out;
+  for (const d of snap.docs) {
+    const ev = (d.data() || {}).envois || {};
+    for (const k of ['nrp1', 'final']) {
+      const e = ev[k];
+      if (!e || e.etat !== 'envoye' || e.expediteur !== 'adrienemily' || !e.sid || !e.texte || e.repli) continue;
+      const age = now - (+e.at || 0);
+      if (age < REPLI_APRES_MS || age > REPLI_AVANT_MS) continue;
+      const st = await PR.statutSmsAlpha(e.sid);
+      if (st !== 'undelivered' && st !== 'failed') continue;
+      const ref = d.ref;
+      const pris = await db.runTransaction(async function (tx) {
+        const s2 = await tx.get(ref);
+        const e2 = (((s2.data() || {}).envois) || {})[k] || {};
+        if (e2.repli) return false;
+        tx.set(ref, { envois: { [k]: { repli: { etat: 'reserve', at: Date.now(), motif: st } } } }, { merge: true });
+        return true;
+      });
+      if (!pris) continue;
+      const l = await db.collection('leads').doc(d.id).get().catch(function () { return null; });
+      const tel = l && l.exists ? Core.telephoneE164((l.data() || {}).telephone) : null;
+      const r = tel ? await PR.envoyerSms(tel, e.texte, 'numero') : { ok: false, erreur: 'telephone_absent' };
+      await ref.set({ envois: { [k]: { repli: { etat: r.ok ? 'envoye' : 'echec', at: Date.now(), motif: st, sid: r.id || null, erreur: r.ok ? null : (r.erreur || 'echec') } } } }, { merge: true });
+      out.push({ id: d.id, etape: k, motif: st, resultat: r.ok ? 'envoye' : 'echec' });
+    }
+  }
+  return out;
+}
+
 /* Envoie une étape (SMS, + e-mail pour la dernière). */
 async function envoyerEtape(lead, etape, setterNom, cfg, relCfg, test, vers, prof) {
   const e = cfg.etapes[etape];
@@ -511,7 +558,7 @@ async function envoyerEtape(lead, etape, setterNom, cfg, relCfg, test, vers, pro
     detail: (prof.details || []).join(' '), objectif: prof.objectif || OBJECTIF_SANS };
   const texte = texteSms(e, lead, setterNom, prof, lien);
   const out = { lien: lien, texte: texte, variante: prof.cle };
-  out.sms = await R.envoyerSms(texte, (vers && vers.tel) || Core.telephoneE164(lead.telephone), { source: 'nrp_sms' });
+  out.sms = await PR.envoyerSms((vers && vers.tel) || Core.telephoneE164(lead.telephone), texte, NRP_EXPEDITEUR);
   if (etape === 'final' && e.email !== false && out.sms.ok) {
     const email = (vers && vers.email) || lead.email;
     if (email) out.email = await envoyerEmail(remplirNrp(e.objet, v), remplirNrp(e.texteEmail, v), email, relCfg.emailCompte);
