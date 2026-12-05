@@ -129,6 +129,10 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/nrp-sms",
+      "schedule": "5-55/10 * * * *"
+    },
+    {
       "path": "/api/meta-capi-cron",
       "schedule": "*/10 * * * *"
     },
@@ -191,6 +195,10 @@
       "includeFiles": "pipeline-etapes.js"
     },
     "api/relance-lien.js": {
+      "includeFiles": "pipeline-etapes.js"
+    },
+    "api/nrp-sms.js": {
+      "maxDuration": 120,
       "includeFiles": "pipeline-etapes.js"
     },
     "api/meta-capi-cron.js": {

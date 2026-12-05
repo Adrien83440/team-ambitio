@@ -126,6 +126,8 @@ module.exports = async (req, res) => {
       const cs = await db.collection('relance_campagnes').doc(String(lien.campagneId)).get();
       if (cs.exists) camp = cs.data() || {};
     }
+    /* Lien né hors campagne (SMS NRP) : son propre choix de calendrier. */
+    if (!camp && lien.lienRdv === 'setter') camp = { lienRdv: 'setter' };
     const choix = R.typeReservation(types, camp, cfg, lead ? lead.assignedTo : (lien.setter || null));
     const resa = choix ? R.urlReservation(choix.type, lead) : null;
     const compte = "<script>(function(){try{var x=new XMLHttpRequest();x.open('POST',location.href,true);"

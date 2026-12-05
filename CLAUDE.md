@@ -733,6 +733,17 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   page relais (plus de 302 direct). La page vidéo intègre le calendrier (`booking.html?…&embed=1`, hauteur par le message
   `bk_height`, redirection de toute la page à la confirmation) : à côté de la vidéo sur ordinateur, dessous sur téléphone.
 
+- **SMS automatiques après NRP (05/12/2026, demande d'Adrien)** : `api/nrp-sms.js` (cron */10, onglet « 📞 SMS NRP » de
+  `admin-relances.html`). Fiche en NRP 1 / NRP 2 → 1er SMS ; NRP 3 / All NRP → dernier SMS + e-mail (compte d'envoi des Relances).
+  Une fois par étape et par fiche. Lien court `/r/{jeton}` portant `lienRdv: 'setter'` → calendrier du SETTER ASSIGNÉ, lu au clic
+  (RDV compté en Setting, commission au setter ; décision d'Adrien), setter de repli de `_config/relances` ; sans lien setter, rien
+  ne part. Les fiches n'ont pas de date de passage en NRP : à l'allumage et au passage en production, le module PHOTOGRAPHIE les
+  fiches déjà en NRP (`nrp_sms/{leadId}.base`), qui ne reçoivent rien tant qu'elles restent à cette étape ; leads entrés (ou
+  revenus par opt-in) depuis plus de `maxAgeJours` (60) ignorés. Exclusions du module Relances (`Core.exclusion`), SAUF rappel
+  programmé et opt-in récent (normaux après un NRP) ; plage et fériés de `_config/relances` ; détecteur de prix ; plafond / jour.
+  `_config/nrp_sms` : `actif` FAUX et `modeTest` VRAI par défaut (seul le portable de test de `_config/relances` reçoit, le reste
+  est noté `aBlanc`) ; production = « PRODUCTION » tapé. Données Admin SDK seul : `nrp_sms/{leadId}`, `nrp_sms_compteurs/{jour}`.
+  Sur la fiche : ajouts `communications` (`source: 'nrp_sms'`) et `timeline_history`. Aucun WhatsApp avant RDV (décision du 10/08).
 - **Qualité par pub + API Conversions Meta (12/11/2026, brief « Outil 2 »)** :
   - **Capture** : à chaque opt-in, bloc `leads/{id}.metaIds` (eventId du Lead navigateur, `fbp`/`fbc`,
     fbclid, user-agent, IP si appel direct, ad/adset/campaign id, `allowed` = pixel autorisé chez ce

@@ -140,6 +140,9 @@ async function creerLien(o) {
   await db.collection('relance_liens').doc(t).set({
     type: o.type, campagneId: o.campagneId || null, inscriptionId: o.inscriptionId || null,
     leadId: o.leadId || null, test: o.test === true, clics: 0, creeA: Date.now(),
+    /* Hors campagne (SMS NRP, api/nrp-sms.js) : le lien porte lui-même son
+       choix de calendrier — 'setter' = type du setter assigné, lu au clic. */
+    lienRdv: o.lienRdv === 'setter' ? 'setter' : null, source: o.source || null,
   });
   return t;
 }
