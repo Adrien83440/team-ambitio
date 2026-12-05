@@ -113,6 +113,12 @@ function typePublic(types, cfg) {
    setter seulement si la campagne le demande (lienRdv: 'setter'). */
 function typeReservation(types, camp, cfg, setterSlug) {
   if (camp && camp.lienRdv === 'setter') return typePourSetter(types, setterSlug, (camp && camp.setterRepli) || cfg.setterRepli);
+  /* 'setter_audit' (SMS NRP, 05/12/2026, demande d'Adrien) : lien du setter s'il en a un,
+     sinon celui du setter de repli, sinon le lien public de l'Audit stratégique. */
+  if (camp && camp.lienRdv === 'setter_audit') {
+    const s = typePourSetter(types, setterSlug, cfg.setterRepli);
+    if (s) return s;
+  }
   const t = typePublic(types, cfg);
   return t ? { type: t, setter: null, repli: false, public: true } : null;
 }
@@ -142,7 +148,7 @@ async function creerLien(o) {
     leadId: o.leadId || null, test: o.test === true, clics: 0, creeA: Date.now(),
     /* Hors campagne (SMS NRP, api/nrp-sms.js) : le lien porte lui-même son
        choix de calendrier — 'setter' = type du setter assigné, lu au clic. */
-    lienRdv: o.lienRdv === 'setter' ? 'setter' : null, source: o.source || null,
+    lienRdv: (o.lienRdv === 'setter' || o.lienRdv === 'setter_audit') ? o.lienRdv : null, source: o.source || null,
   });
   return t;
 }

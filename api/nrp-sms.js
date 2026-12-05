@@ -367,7 +367,7 @@ async function envoyerEmail(objet, texte, email, compte) {
 /* Lien court du setter : le setter est relu AU CLIC (réattribution prise en
    compte), le type de RDV est celui du setter, jamais le lien public. */
 async function lienSetter(leadId, test) {
-  const t = await R.creerLien({ type: 'rdv', leadId: leadId, test: !!test, lienRdv: 'setter', source: 'nrp_sms' });
+  const t = await R.creerLien({ type: 'rdv', leadId: leadId, test: !!test, lienRdv: 'setter_audit', source: 'nrp_sms' });
   return R.urlLien(t);
 }
 
@@ -460,7 +460,11 @@ async function passage(opts) {
     const deja = envois[c.etape];
     if (deja && (deja.etat === 'envoye' || (deja.etat === 'reserve' && now - (+deja.at || 0) < RESERVATION_MS))) { ecarter('deja_fait'); return; }
     if (e && (+e.essais || 0) >= ESSAIS_MAX) { ecarter('echecs_repetes'); return; }
-    const choix = R.typePourSetter(types, c.l.assignedTo, relCfg.setterRepli);
+    /* Lien du setter (assigné, sinon repli) ; à défaut, le lien de l'Audit
+       stratégique au nom du setter de repli (demande d'Adrien du 05/12/2026 :
+       RDV compté en Self Booking, pas de commission de setting). */
+    let choix = R.typePourSetter(types, c.l.assignedTo, relCfg.setterRepli);
+    if (!choix && relCfg.setterRepli && R.typePublic(types, relCfg)) choix = { setter: relCfg.setterRepli, public: true };
     const m = choix ? R.membre(liste, choix.setter) : null;
     if (!choix || !m) { ecarter('sans_lien_setter'); return; }
     if (e && e.base === c.l.stage) res.rattrapes = (res.rattrapes || 0) + 1;

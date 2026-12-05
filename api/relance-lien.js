@@ -127,7 +127,7 @@ module.exports = async (req, res) => {
       if (cs.exists) camp = cs.data() || {};
     }
     /* Lien né hors campagne (SMS NRP) : son propre choix de calendrier. */
-    if (!camp && lien.lienRdv === 'setter') camp = { lienRdv: 'setter' };
+    if (!camp && lien.lienRdv) camp = { lienRdv: lien.lienRdv };
     const choix = R.typeReservation(types, camp, cfg, lead ? lead.assignedTo : (lien.setter || null));
     const resa = choix ? R.urlReservation(choix.type, lead) : null;
     const compte = "<script>(function(){try{var x=new XMLHttpRequest();x.open('POST',location.href,true);"
