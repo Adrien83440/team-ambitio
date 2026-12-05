@@ -17,6 +17,7 @@ targets:
     type: application
     platform: iOS
     sources: [TeamApp]
+    scheme: {}          # schéma PARTAGÉ : exigé par Xcode Cloud
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ambitiocorp.team
