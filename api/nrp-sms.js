@@ -367,7 +367,7 @@ async function envoyerEmail(objet, texte, email, compte) {
 /* Lien court du setter : le setter est relu AU CLIC (réattribution prise en
    compte), le type de RDV est celui du setter, jamais le lien public. */
 async function lienSetter(leadId, test) {
-  const t = await R.creerLien({ type: 'rdv', leadId: leadId, test: !!test, lienRdv: 'setter_audit', source: 'nrp_sms' });
+  const t = await R.creerLien({ type: 'rdv', leadId: leadId, test: !!test, lienRdv: 'setting_ia', source: 'nrp_sms' });
   return R.urlLien(t);
 }
 
@@ -460,13 +460,14 @@ async function passage(opts) {
     const deja = envois[c.etape];
     if (deja && (deja.etat === 'envoye' || (deja.etat === 'reserve' && now - (+deja.at || 0) < RESERVATION_MS))) { ecarter('deja_fait'); return; }
     if (e && (+e.essais || 0) >= ESSAIS_MAX) { ecarter('echecs_repetes'); return; }
-    /* Lien du setter (assigné, sinon repli) ; à défaut, le lien de l'Audit
-       stratégique au nom du setter de repli (demande d'Adrien du 05/12/2026 :
-       RDV compté en Self Booking, pas de commission de setting). */
-    let choix = R.typePourSetter(types, c.l.assignedTo, relCfg.setterRepli);
-    if (!choix && relCfg.setterRepli && R.typePublic(types, relCfg)) choix = { setter: relCfg.setterRepli, public: true };
-    const m = choix ? R.membre(liste, choix.setter) : null;
-    if (!choix || !m) { ecarter('sans_lien_setter'); return; }
+    /* Lien : TOUJOURS celui de l'Audit stratégique marqué « Setting IA » (décision
+       d'Adrien du 05/12/2026 : un RDV né du SMS automatique n'est attribué à
+       aucun setter). Le prénom signé est celui du setter assigné, sinon du repli. */
+    if (!R.typePublic(types, relCfg)) { ecarter('sans_lien_audit'); return; }
+    let m = R.membre(liste, c.l.assignedTo);
+    const choix = { setter: m ? c.l.assignedTo : relCfg.setterRepli };
+    if (!m) m = relCfg.setterRepli ? R.membre(liste, relCfg.setterRepli) : null;
+    if (!m) { ecarter('sans_setter'); return; }
     if (e && e.base === c.l.stage) res.rattrapes = (res.rattrapes || 0) + 1;
     aTraiter.push({ l: c.l, etape: c.etape, setter: premierMot(m.nom), setterSlug: choix.setter, etat: e, prof: profilSms(c.l, cfg) });
   });

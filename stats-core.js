@@ -245,7 +245,7 @@
       if (!a || typeof a !== 'object' || !a.utm_medium) continue;
       if (String(a.utm_medium).toLowerCase() !== MEDIUM_SETTING_IA) return null;
       var src = String(a.utm_source || '').toLowerCase();
-      var canal = /insta|^ig(_|$)/.test(src) ? 'Instagram' : (/facebook|messenger|^fb(_|$)/.test(src) ? 'Facebook' : '');
+      var canal = /insta|^ig(_|$)/.test(src) ? 'Instagram' : (/facebook|messenger|^fb(_|$)/.test(src) ? 'Facebook' : (/sms/.test(src) ? 'SMS NRP' : ''));
       return { canal: canal, libelle: 'Setting IA' + (canal ? ' \u00b7 ' + canal : '') };
     }
     return null;

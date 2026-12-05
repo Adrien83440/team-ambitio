@@ -128,8 +128,13 @@ module.exports = async (req, res) => {
     }
     /* Lien né hors campagne (SMS NRP) : son propre choix de calendrier. */
     if (!camp && lien.lienRdv) camp = { lienRdv: lien.lienRdv };
-    const choix = R.typeReservation(types, camp, cfg, lead ? lead.assignedTo : (lien.setter || null));
-    const resa = choix ? R.urlReservation(choix.type, lead) : null;
+    /* 'setting_ia' (SMS NRP, 05/12/2026, décision d'Adrien) : un RDV né d'une
+       action automatique n'est attribué à AUCUN setter. Lien public de l'Audit
+       stratégique + utm_medium 'setting_ecrit' → « Setting IA » partout
+       (StatsCore.settingIA), pas de commission de setting. */
+    const ia = lien.lienRdv === 'setting_ia';
+    const choix = ia ? R.typeReservation(types, null, cfg, null) : R.typeReservation(types, camp, cfg, lead ? lead.assignedTo : (lien.setter || null));
+    const resa = choix ? R.urlReservation(choix.type, lead, ia ? { utm_source: 'sms_nrp', utm_medium: 'setting_ecrit', utm_campaign: lien.source || 'nrp_sms' } : null) : null;
     const compte = "<script>(function(){try{var x=new XMLHttpRequest();x.open('POST',location.href,true);"
       + "x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.send('action=ACT');}catch(e){}})();</script>";
 
