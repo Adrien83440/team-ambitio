@@ -326,6 +326,20 @@ html body.ll5 .ll5infos .ld-detail-row:last-child { border-bottom: 0; }
 html body.ll5 .ll5infos .ld-detail-label { min-width: 130px; font-size: 14px; color: var(--l5-muted); }
 html body.ll5 .ll5infos .ld-detail-input, html body.ll5 .ll5infos .ld-detail-select { min-height: 44px; font-size: 16px; border-radius: 12px; }
 html body.ll5 .ll5infos .ld-edit-toggle, html body.ll5 .ll5infos .ld-reassign-btn { min-height: 42px; padding: 0 16px; border-radius: 999px; font-size: 14px; }
+/* Écran étroit (iPhone, écran avant d'un pliable) — 05/12/2026 : la valeur peut
+   rétrécir (min-width: 0), la liste du setter tient dans la carte (son style en
+   ligne impose 130 px, d'où !important), et sous 400 px de carte l'étiquette passe
+   AU-DESSUS de la valeur : l'e-mail et le tunnel prennent toute la largeur au lieu
+   d'être coupés au milieu d'un mot. */
+html body.ll5 .ll5infos .ld-details { container-type: inline-size; }
+html body.ll5 .ll5infos .ld-detail-val { min-width: 0; overflow-wrap: anywhere; }
+html body.ll5 .ll5infos .ld-detail-val > .ld-detail-select { min-width: 0 !important; max-width: 100%; }
+@container (max-width: 400px) {
+  html body.ll5 .ll5infos .ld-detail-row { flex-direction: column; align-items: stretch; gap: 4px; min-height: 0; }
+  html body.ll5 .ll5infos .ld-detail-label { min-width: 0; font-size: 13px; }
+  html body.ll5 .ll5infos .ld-detail-val { width: 100%; }
+  html body.ll5 .ll5infos .ld-detail-val > .ld-detail-select { flex: 1 1 100% !important; width: 100%; }
+}
 html body.ll5 .ll5danger { margin-top: 18px; border-radius: 20px; background: var(--l5-card); box-shadow: var(--l5-shadow); }
 html body.ll5 .ll5danger > summary { padding: 16px; cursor: pointer; font-weight: 800; color: var(--l5-late); list-style: none; }
 html body.ll5 .ll5danger > summary::-webkit-details-marker { display: none; }
