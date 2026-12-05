@@ -1555,5 +1555,6 @@ module.exports = {
   // Exposés pour les tests
   etapesDues: etapesDues, salleSeuleDepuis: salleSeuleDepuis, lireReponse: lireReponse, quandRappel: quandRappel, expertAvecRelais: expertAvecRelais, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
   variablesDe: variablesDe, remplir: remplir, variableVide: variableVide, heureLisible: heureLisible, dateLisible: dateLisible,
+  envoyerSms: envoyerSms, statutSmsAlpha: statutSmsAlpha,
   telE164: telE164, estRdvDeTest: estRdvDeTest, emailConfirmation: emailConfirmation, emailValeur: emailValeur,
 };
