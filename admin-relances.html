@@ -125,6 +125,7 @@
     <button class="rl-tab" type="button" data-tab="segments">🎯 Segments</button>
     <button class="rl-tab" type="button" data-tab="suivi">📊 Suivi</button>
     <button class="rl-tab" type="button" data-tab="modeles">💬 Modèles WhatsApp</button>
+    <button class="rl-tab" type="button" data-tab="nrp">📞 SMS NRP</button>
     <button class="rl-tab" type="button" data-tab="reglages">⚙️ Réglages</button>
   </nav>
 
@@ -132,6 +133,7 @@
   <section class="rl-pane" id="paneSegments"><div class="rl-split"><div id="rlSegList"></div><div id="rlSegEdit"></div></div></section>
   <section class="rl-pane" id="paneSuivi"><div id="rlSuivi"></div></section>
   <section class="rl-pane" id="paneModeles"><div id="rlModeles"></div></section>
+  <section class="rl-pane" id="paneNrp"><div id="rlNrp"></div></section>
   <section class="rl-pane" id="paneReglages"><div id="rlReglages"></div></section>
 </main>
 
@@ -713,11 +715,197 @@ function peindreReglages() {
   $('rlReglages').innerHTML = h;
 }
 
+/* ── SMS NRP (api/nrp-sms.js, 05/12/2026) ────────────────────────────── */
+var N = { etat: null, sim: null, occupe: false };
+function appelNrp(corps) {
+  return firebase.auth().currentUser.getIdToken().then(function (t) {
+    var o = { headers: { 'Authorization': 'Bearer ' + t } };
+    if (corps) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(corps); }
+    return fetch('/api/nrp-sms', o);
+  }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'server_error' }; }); });
+}
+function actionNrp(corps, ok) {
+  if (N.occupe) return;
+  N.occupe = true;
+  document.querySelectorAll('[data-nrp]').forEach(function (x) { x.disabled = true; });
+  appelNrp(corps).then(function (j) {
+    N.occupe = false;
+    document.querySelectorAll('[data-nrp]').forEach(function (x) { x.disabled = false; });
+    if (!j || j.ok === false) { toast(erreurTexte(j)); return; }
+    if (ok) ok(j);
+  }).catch(function (e) { N.occupe = false; toast('Erreur réseau : ' + (e && e.message)); peindreNrp(); });
+}
+function chargerNrp() {
+  appelNrp(null).then(function (j) {
+    if (!j || j.ok === false) { $('rlNrp').innerHTML = '<div class="rl-banner ko">' + esc(erreurTexte(j)) + '</div>'; return; }
+    N.etat = j; peindreNrp();
+  });
+}
+var NRP_MOTIFS = {
+  etape_desactivee: 'Étape désactivée', trop_ancien: 'Entré il y a trop longtemps', deja_en_nrp_a_l_activation: 'Déjà à cette étape avant l\'activation',
+  deja_fait: 'SMS déjà envoyé', echecs_repetes: 'Envoi en échec 3 fois', sans_lien_setter: 'Pas de lien de réservation de setter', sans_lien_audit: 'Consultation Audit stratégique introuvable', sans_setter: 'Aucun prénom de setter (ni assigné, ni repli)',
+  sans_telephone: 'Téléphone invalide', bloque: 'Contact bloqué', client: 'Client', faux_numero: 'Faux numéro / poubelle',
+  disqualifie: 'Disqualifié', pas_interesse: 'Pas intéressé', stop: 'A demandé STOP', relance_exclu: 'Exclu des relances',
+  rdv: 'RDV à venir', en_sequence: 'Dans une campagne de relance', fusionne: 'Fiche fusionnée'
+};
+function nrpOrdre(j) { return j.ordreAccroches || Object.keys(j.libAccroches || {}); }
+function nrpOptionsAccroche(j, sel) {
+  var lib = j.libAccroches || {};
+  return nrpOrdre(j).map(function (k) { return '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(lib[k] || k) + '</option>'; }).join('');
+}
+function nrpAccrochesHtml(j) {
+  var lib = j.libAccroches || {}, ac = j.config.accroches || {}, df = (j.defauts && j.defauts.accroches) || {}, h = '';
+  nrpOrdre(j).forEach(function (k) {
+    h += '<label class="rl-f" style="margin-top:6px">' + esc(lib[k] || k)
+      + '<input class="rl-in" data-nrp-acc="' + esc(k) + '" value="' + esc(ac[k] === df[k] ? '' : (ac[k] || '')) + '" placeholder="' + esc(df[k] || '') + '"></label>';
+  });
+  return h;
+}
+/* Longueur du SMS le plus long (accroche la plus longue, prénom, lien et
+   détails types). Le serveur raccourcit seul un SMS qui dépasserait 3 SMS
+   (retire les phrases de détail, puis l'objectif) : ce calcul est le pire cas. */
+function nrpSegTexte(texte, cfg) {
+  var C = window.RelancesCore, ac = (cfg && cfg.accroches) || {}, pire = null;
+  if (!C || !C.segmentsSms) return '';
+  Object.keys(ac).forEach(function (k) {
+    var t = C.remplir(texte, { prenom: 'Stephanie', setter: 'Valentin', accroche: ac[k], lien_rdv: 'https://team.alteore.com/r/AbCdEfGhIj',
+      detail: 'Vous ne savez pas quel levier actionner pour grandir. Et cela dure depuis plus d\'un an.',
+      objectif: 'Votre objectif : une entreprise qui tourne sans vous. Un expert vous montre comment y arriver en 30 min, c\'est offert.' });
+    var s = C.segmentsSms(t);
+    if (!pire || s.segments > pire.segments || (s.segments === pire.segments && s.longueur > pire.longueur)) pire = s;
+  });
+  if (!pire) return '';
+  return 'Version la plus longue : ' + pire.longueur + ' caractères, ' + pire.segments + ' SMS facturé' + (pire.segments > 1 ? 's' : '')
+    + (pire.unicode ? ' — ⚠ caractère hors alphabet SMS (ê, ç, ’, « »…) : texte en Unicode' : '') + (pire.segments > 3 ? ' — au-delà de 3 SMS, le serveur retire d\'abord les phrases de détail' : '');
+}
+function nrpPct(n, d) { return d ? Math.round(n * 100 / d) + ' %' : '—'; }
+function nrpStatsHtml(j) {
+  var st = j.stats, h = '<div class="rl-card"><h2>Ce qui fait réserver (30 derniers jours)</h2><small>Par étape et par accroche : SMS envoyés → lien ouvert → RDV pris dans les 14 jours après le SMS (compté au dernier SMS parti avant le RDV). '
+    + 'Garder les accroches qui font réserver, réécrire les autres. Sous 20 envois, un écart ne veut encore rien dire.</small>';
+  if (!st) return h + '<div class="rl-hint ko">Statistiques illisibles pour l\'instant.</div></div>';
+  if (!st.length) return h + '<small><br>Aucun SMS envoyé sur la période.</small></div>';
+  h += '<div class="rl-scroll"><table class="rl-table"><tr><th>SMS</th><th>Accroche</th><th>Envoyés</th><th>Lien ouvert</th><th>RDV pris</th></tr>';
+  st.forEach(function (x) {
+    h += '<tr><td>' + (x.etape === 'final' ? 'Dernier' : '1er') + '</td><td>' + esc(x.libelle) + '</td><td>' + esc(x.envoyes) + '</td><td>' + esc(x.cliques) + ' (' + esc(nrpPct(x.cliques, x.envoyes)) + ')</td><td><b>' + esc(x.rdv) + '</b> (' + esc(nrpPct(x.rdv, x.envoyes)) + ')</td></tr>';
+  });
+  return h + '</table></div></div>';
+}
+document.addEventListener('input', function (ev) {
+  var t = ev.target;
+  if (!t || !t.getAttribute || !N.etat) return;
+  var seg = t.getAttribute('data-nrp-seg');
+  if (seg && $(seg)) $(seg).textContent = nrpSegTexte(t.value, N.etat.config);
+});
+function peindreNrp() {
+  var j = N.etat; if (!j) return;
+  var c = j.config, e1 = c.etapes.nrp1, e2 = c.etapes.final, h = '';
+  h += '<div class="rl-card"><h2>SMS automatiques après « pas de réponse »</h2><small>Quand le setter note un NRP, le prospect reçoit un SMS avec le lien de réservation <b>du setter assigné</b> (le RDV compte en Setting). '
+    + '1er SMS en NRP 1 / NRP 2, dernier SMS (+ e-mail) en NRP 3 / All NRP. Une fois par étape. Plage ' + esc(j.plage.debut) + ' h – ' + esc(j.plage.fin) + ' h, ni dimanche ni férié. '
+    + 'Les fiches déjà en NRP au moment de l\'activation ne reçoivent rien tant qu\'elles ne changent pas d\'étape.</small>'
+    + '<div class="rl-row">'
+    + (c.actif ? '<span class="rl-pill vert">● Actif</span>' : '<span class="rl-pill jaune">○ Éteint</span>')
+    + (c.modeTest !== false ? '<span class="rl-pill test">🧪 MODE TEST — seul ton portable de test reçoit</span>' : '<span class="rl-pill prod">🔴 PRODUCTION depuis le ' + esc(jourHeure(c.productionA)) + '</span>')
+    + '<span class="rl-pill">Aujourd\'hui : ' + esc(j.envoisAujourdhui) + ' / ' + esc(c.plafondJour) + '</span>'
+    + (c.baselineAt ? '<span class="rl-pill">Photo des NRP existants : ' + esc(jourHeure(c.baselineAt)) + ' (' + esc(c.baselineNb || 0) + ' fiches)</span>' : '')
+    + '</div><div class="rl-row">'
+    + (c.actif ? '<button class="rl-act" type="button" data-nrp="off">Éteindre</button>' : '<button class="rl-act pri" type="button" data-nrp="on">Allumer</button>')
+    + (c.modeTest !== false ? '<button class="rl-act ko" type="button" data-nrp="prod">Passer en production…</button>' : '<button class="rl-act ok" type="button" data-nrp="test-mode">Revenir en mode test</button>')
+    + '<button class="rl-act" type="button" data-nrp="simuler">Simuler le prochain passage</button>'
+    + (c.rattrapageDepuis ? '' : '<button class="rl-act" type="button" data-nrp="sim-rattrapage">Simuler le rattrapage des leads entrés depuis 7 jours</button>')
+    + '</div>' + (c.rattrapageDepuis ? '<div class="rl-hint">Rattrapage lancé le ' + esc(jourHeure(c.rattrapageA)) + ' : les fiches déjà en NRP entrées depuis le ' + esc(jourHeure(c.rattrapageDepuis)) + ' reçoivent leur SMS.</div>' : '')
+    + '<div class="rl-row"><label class="rl-f" style="margin:0">Accroche du test<select class="rl-in" id="nrpVar">' + nrpOptionsAccroche(j, N.varTest || 'plafond') + '</select></label>'
+    + '<button class="rl-act" type="button" data-nrp="essai" data-v="nrp1">📲 M\'envoyer le 1er SMS</button>'
+    + '<button class="rl-act" type="button" data-nrp="essai" data-v="final">📲 M\'envoyer le dernier SMS (+ e-mail)</button>'
+    + '</div>' + (j.testTelephone ? '' : '<div class="rl-hint ko">Renseigne ton portable de test dans l\'onglet Réglages.</div>') + '</div>';
+  if (N.sim) {
+    var s = N.sim, m = '';
+    Object.keys(s.ecartes || {}).forEach(function (k) { m += '<li>' + esc(NRP_MOTIFS[k] || k) + ' : ' + esc(s.ecartes[k]) + '</li>'; });
+    h += '<div class="rl-card"><h2>Simulation (rien n\'est envoyé)</h2>'
+      + (s.saute ? '<div class="rl-banner">' + esc(s.saute === 'photographie_a_faire' ? 'La photo des NRP existants sera prise au premier passage après l\'allumage : aucun SMS ce passage-là.' : s.saute) + '</div>' : '')
+      + '<small>' + esc(s.examines) + ' fiches en NRP examinées · plage ' + (s.ouvert ? 'ouverte' : 'fermée') + ' · à envoyer : ' + esc(s.dus || 0)
+      + (s.rattrapageDepuis ? ' (dont ' + esc(s.rattrapes || 0) + ' rattrapées, entrées depuis le ' + esc(jourHeure(s.rattrapageDepuis)) + ')' : '') + '</small>'
+      + (N.simRattrapage && !c.rattrapageDepuis && s.dus ? '<div class="rl-row"><button class="rl-act ko" type="button" data-nrp="rattrapage">Lancer ce rattrapage (' + esc(s.dus) + ' fiches, ' + esc(c.plafondJour) + ' SMS par jour au plus)</button></div>' : '');
+    var lignes = (s.envoyes || []).map(function (x) { return [x, 'Envoi réel']; }).concat((s.aBlanc || []).map(function (x) { return [x, 'À blanc (mode test)']; }));
+    if (lignes.length) {
+      var lib = j.libAccroches || {};
+      h += '<div class="rl-scroll"><table class="rl-table"><tr><th>Lead</th><th>SMS</th><th>Setter</th><th>Accroche</th><th>Texte qui partirait</th><th>Effet</th></tr>';
+      lignes.forEach(function (p) {
+        h += '<tr><td><a href="sales-leads.html?leadId=' + encodeURIComponent(p[0].leadId) + '">' + esc(p[0].nom || p[0].leadId) + '</a></td><td>' + (p[0].etape === 'final' ? 'Dernier' : '1er') + '</td><td>' + esc(p[0].setter) + '</td>'
+          + '<td>' + esc(lib[p[0].variante] || p[0].variante || '—') + '</td><td style="min-width:320px;white-space:normal">' + esc(p[0].texte || '') + (p[0].segments ? ' <small>(' + esc(p[0].segments) + ' SMS)</small>' : '') + '</td><td>' + esc(p[1]) + '</td></tr>';
+      });
+      h += '</table></div>';
+    }
+    if (m) h += '<h2 style="margin-top:10px">Écartés</h2><ul class="rl-hint">' + m + '</ul>';
+    h += '</div>';
+  }
+  h += nrpStatsHtml(j);
+  h += '<div class="rl-card"><h2>Textes</h2><small>Variables : {{prenom}}, {{setter}} (prénom du setter dont le lien s\'ouvre), {{accroche}} (ce qui lui pèse le plus, phrases ci-dessous), {{detail}} (une ou deux de SES réponses : heures travaillées, marge inconnue, depuis combien de temps…), {{objectif}} (son résultat voulu dans 12 mois et l\'offre des 30 min ; sans réponse : « Un expert peut faire le point avec vous en 30 min, c\'est offert. »), {{lien_rdv}} (obligatoire dans les SMS). Aucun prix. '
+    + 'Écrire sans ê, â, î, ô, û, ç, ni apostrophe courbe ou guillemets « » : un seul de ces caractères fait passer le SMS en Unicode (70 caractères par SMS au lieu de 160, coût multiplié).</small>'
+    + '<label class="rl-chk"><input type="checkbox" id="nrpA1"' + (e1.actif !== false ? ' checked' : '') + '>1er SMS (NRP 1 / NRP 2)</label>'
+    + '<label class="rl-f" style="margin-top:6px"><textarea class="rl-ta" id="nrpT1" data-nrp-seg="nrpS1">' + esc(e1.texte) + '</textarea></label><div class="rl-hint" id="nrpS1">' + esc(nrpSegTexte(e1.texte, c)) + '</div>'
+    + '<label class="rl-chk" style="margin-top:10px"><input type="checkbox" id="nrpA2"' + (e2.actif !== false ? ' checked' : '') + '>Dernier SMS (NRP 3 / All NRP)</label>'
+    + '<label class="rl-f" style="margin-top:6px"><textarea class="rl-ta" id="nrpT2" data-nrp-seg="nrpS2">' + esc(e2.texte) + '</textarea></label><div class="rl-hint" id="nrpS2">' + esc(nrpSegTexte(e2.texte, c)) + '</div>'
+    + '<label class="rl-chk" style="margin-top:10px"><input type="checkbox" id="nrpEm"' + (e2.email !== false ? ' checked' : '') + '>Avec un e-mail (depuis le compte d\'envoi des Relances)</label>'
+    + '<label class="rl-f" style="margin-top:6px">Objet<input class="rl-in" id="nrpO" value="' + esc(e2.objet) + '"></label>'
+    + '<label class="rl-f" style="margin-top:6px">E-mail<textarea class="rl-ta" id="nrpTe" style="min-height:150px">' + esc(e2.texteEmail) + '</textarea></label>'
+    + '<h2 style="margin-top:16px">Accroches ({{accroche}})</h2><small>Une phrase par profil, tirée de ce que le prospect a répondu, par des règles fixes (aucune IA : ces SMS partent sans relecture). '
+    + 'Ordre : sa réponse à « Qu\'est-ce qui vous pèse le plus ? », sinon le pilier prioritaire de l\'ancien diagnostic, sinon « a rempli un questionnaire », sinon neutre. Laisser vide = texte par défaut. Pas de variable ni de prix.</small>'
+    + nrpAccrochesHtml(j)
+    + '<div class="rl-grid" style="margin-top:10px"><label class="rl-f">Plafond de SMS / jour<input class="rl-in" type="number" min="1" id="nrpPl" value="' + esc(c.plafondJour) + '"></label>'
+    + '<label class="rl-f">Ignorer les leads entrés il y a plus de (jours)<input class="rl-in" type="number" min="1" id="nrpAge" value="' + esc(c.maxAgeJours) + '"></label></div>'
+    + '<div class="rl-row"><button class="rl-act pri" type="button" data-nrp="enregistrer">Enregistrer</button></div></div>';
+  var d = j.derniers || [];
+  h += '<div class="rl-card"><h2>Derniers envois</h2>';
+  if (!d.length) h += '<small>Aucun envoi pour l\'instant.</small>';
+  else {
+    h += '<div class="rl-scroll"><table class="rl-table"><tr><th>Lead</th><th>1er SMS</th><th>Dernier SMS</th><th>E-mail</th><th>Accroche</th></tr>';
+    d.forEach(function (x) {
+      h += '<tr><td><a href="sales-leads.html?leadId=' + encodeURIComponent(x.leadId) + '">' + esc(x.nom || x.leadId) + '</a></td><td>' + esc(x.nrp1 ? jourHeure(x.nrp1) : '—') + '</td><td>' + esc(x.final ? jourHeure(x.final) : '—') + '</td><td>' + esc(x.email === 'envoye' ? '✓' : (x.email || '—')) + '</td><td>' + esc(x.variante || '—') + '</td></tr>';
+    });
+    h += '</table></div>';
+  }
+  $('rlNrp').innerHTML = h + '</div>';
+}
+document.addEventListener('click', function (ev) {
+  var t = ev.target.closest ? ev.target.closest('[data-nrp]') : null;
+  if (!t) return;
+  var a = t.getAttribute('data-nrp');
+  if (a === 'on') actionNrp({ action: 'config', patch: { actif: true } }, function () { toast('Allumé. Premier passage : photo des NRP existants, aucun SMS.'); chargerNrp(); });
+  else if (a === 'off') actionNrp({ action: 'config', patch: { actif: false } }, function () { toast('Éteint : plus aucun SMS NRP.'); chargerNrp(); });
+  else if (a === 'test-mode') actionNrp({ action: 'config', patch: { modeTest: true } }, function () { toast('Mode test : seul ton portable reçoit.'); chargerNrp(); });
+  else if (a === 'prod') {
+    var c = window.prompt('PASSER EN PRODUCTION\n\nLes prospects en NRP recevront réellement les SMS (une nouvelle photo des NRP existants est prise : ils ne reçoivent rien tant qu\'ils ne changent pas d\'étape).\nTape PRODUCTION pour confirmer :');
+    if (c !== 'PRODUCTION') { if (c !== null) toast('Confirmation incorrecte : rien n\'a changé.'); return; }
+    actionNrp({ action: 'config', patch: { modeTest: false }, confirmation: 'PRODUCTION' }, function () { toast('Production activée.'); chargerNrp(); });
+  } else if (a === 'simuler') actionNrp({ action: 'simuler' }, function (j) { N.sim = j; N.simRattrapage = false; peindreNrp(); });
+  else if (a === 'sim-rattrapage') actionNrp({ action: 'simuler', rattrapageJours: 7 }, function (j) { N.sim = j; N.simRattrapage = true; peindreNrp(); });
+  else if (a === 'rattrapage') {
+    if (!window.confirm('Lancer le rattrapage ?\n\nLes fiches en NRP entrées depuis 7 jours recevront leur SMS aux prochains passages (toutes les 10 min, dans la plage horaire, plafond par jour).')) return;
+    actionNrp({ action: 'config', patch: { rattrapageJours: 7 } }, function () { toast('Rattrapage lancé : envois aux prochains passages.'); N.sim = null; chargerNrp(); });
+  }
+  else if (a === 'essai') {
+    var et = t.getAttribute('data-v');
+    N.varTest = $('nrpVar') ? $('nrpVar').value : 'plafond';
+    actionNrp({ action: 'test', etape: et, variante: N.varTest }, function (j) { toast('Envoyé à ton portable' + (j.email && j.email.ok ? ' et à ton e-mail' : '') + '.'); });
+  } else if (a === 'enregistrer') {
+    var acc = {};
+    document.querySelectorAll('[data-nrp-acc]').forEach(function (x) { acc[x.getAttribute('data-nrp-acc')] = x.value; });
+    actionNrp({ action: 'config', patch: {
+      plafondJour: $('nrpPl').value, maxAgeJours: $('nrpAge').value, accroches: acc,
+      etapes: {
+        nrp1: { actif: $('nrpA1').checked, texte: $('nrpT1').value },
+        final: { actif: $('nrpA2').checked, texte: $('nrpT2').value, email: $('nrpEm').checked, objet: $('nrpO').value, texteEmail: $('nrpTe').value }
+      }
+    } }, function () { toast('Enregistré.'); chargerNrp(); });
+  }
+});
+
 /* ── Actions ─────────────────────────────────────────────────────────── */
 function setTab(t) {
   document.querySelectorAll('.rl-tab').forEach(function (x) { x.className = 'rl-tab' + (x.getAttribute('data-tab') === t ? ' on' : ''); });
-  ['campagnes', 'segments', 'suivi', 'modeles', 'reglages'].forEach(function (p) { $('pane' + p.charAt(0).toUpperCase() + p.slice(1)).className = 'rl-pane' + (p === t ? ' on' : ''); });
+  ['campagnes', 'segments', 'suivi', 'modeles', 'nrp', 'reglages'].forEach(function (p) { $('pane' + p.charAt(0).toUpperCase() + p.slice(1)).className = 'rl-pane' + (p === t ? ' on' : ''); });
   if (t === 'modeles') peindreModeles();
+  if (t === 'nrp') chargerNrp();
 }
 function action(corps, ok) {
   if (S.occupe) return;

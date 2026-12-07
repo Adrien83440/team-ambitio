@@ -129,6 +129,10 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/nrp-sms",
+      "schedule": "5-55/10 * * * *"
+    },
+    {
       "path": "/api/meta-capi-cron",
       "schedule": "*/10 * * * *"
     },
@@ -166,7 +170,7 @@
     "api/{admin-sync-ringover-calls,ai-call,ai-client-risk,ai-closing-prep,ai-followup,ai-lead,ai-setter-feedback,ai-watchdog,booking-series-create,coaching-plan-revise,coaching-plan-suggest}.js": {
       "maxDuration": 300
     },
-    "api/{coaching-auto-sync,contract-studio,facebook-sync-cron,instagram-sync-cron,offer-relances-auto,replay-closing,temoignages-drive-sync}.js": {
+    "api/{ai-ask,coaching-auto-sync,contract-studio,facebook-sync-cron,instagram-sync-cron,offer-relances-auto,replay-closing,temoignages-drive-sync}.js": {
       "maxDuration": 300
     },
     "api/whatsapp-webhook.js": {
@@ -176,7 +180,7 @@
     "api/{tunnel-preview,tunnel-render}.js": {
       "includeFiles": "tunnel-runtime.js"
     },
-    "api/{ai-ask,ai-attribution,ai-morning-brief,ai-objections,coaching-replays-groupe,payments-unpaid}.js": {
+    "api/{ai-attribution,ai-morning-brief,ai-objections,coaching-replays-groupe,payments-unpaid}.js": {
       "maxDuration": 120
     },
     "api/{ai-session-report,ai-training}.js": {
@@ -191,6 +195,10 @@
       "includeFiles": "pipeline-etapes.js"
     },
     "api/relance-lien.js": {
+      "includeFiles": "pipeline-etapes.js"
+    },
+    "api/nrp-sms.js": {
+      "maxDuration": 120,
       "includeFiles": "pipeline-etapes.js"
     },
     "api/meta-capi-cron.js": {
@@ -240,6 +248,14 @@
     {
       "src": "^/o/([a-z0-9]{6})/?$",
       "dest": "/api/offre-lien?c=$1"
+    },
+    {
+      "src": "^/rdv-sms/?$",
+      "status": 302,
+      "headers": {
+        "Location": "/booking.html?type=call_strat_phenix_all&utm_source=activecampaign&utm_medium=sms&utm_campaign=postoptin_elite",
+        "Cache-Control": "no-store"
+      }
     },
     {
       "src": "^/f/([A-Za-z0-9_-]+)/?$",

@@ -1,0 +1,145 @@
+# ============================================================================
+# App iPhone « Team Adrien&Emily » (05/12/2026, demande d'Adrien)
+# ----------------------------------------------------------------------------
+# Compile l'app (dossier ios/) sur un Mac de GitHub : aucune machine Apple
+# n'est nécessaire de notre côté.
+#
+# - « verifier » : à chaque modification de ios/, compilation pour le
+#   simulateur, sans signature. Affiche la version de Xcode utilisée (le plein
+#   écran de l'iPhone Duo exige Xcode 27.1 ou plus).
+# - « testflight » : lancé À LA MAIN (Actions → « App iPhone » → Run workflow,
+#   case « publier » cochée) : archive signée et envoi sur TestFlight.
+#   Secrets GitHub requis (jamais dans le dépôt, jamais affichés) :
+#     APPLE_TEAM_ID       identifiant d'équipe du compte développeur
+#     ASC_KEY_ID          identifiant de la clé App Store Connect
+#     ASC_ISSUER_ID       identifiant de l'émetteur de la clé
+#     ASC_KEY_P8          contenu du fichier .p8 de la clé
+# ============================================================================
+name: App iPhone
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+    inputs:
+      publier:
+        description: "Envoyer la version sur TestFlight"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choisir la version de Xcode la plus récente
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app
+      - name: Générer le projet
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Projet généré dans le journal (l'agent le recopie dans le dépôt pour Xcode Cloud)
+        run: |
+          cd ios && echo "PROJET_DEBUT"; tar czf - TeamApp.xcodeproj | base64 | tr -d '\n'; echo; echo "PROJET_FIN"
+      - name: Compiler pour le simulateur
+        run: |
+          cd ios
+          xcodebuild -project TeamApp.xcodeproj -scheme TeamApp -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build | tail -20
+      - name: Lancer l'app sur un iPhone simulé et faire des captures
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for r,l in sorted(d.items(),reverse=True) if 'iOS' in r for x in l if x['name'].startswith('iPhone')))")
+          echo "Simulateur : $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.ambitiocorp.team
+          sleep 25
+          mkdir -p "$RUNNER_TEMP/captures"
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/captures/1-ouverture.png"
+          xcrun simctl ui "$UDID" appearance dark || true
+          sleep 5
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/captures/2-apres.png"
+      - name: Captures dans le journal (lecture par l'agent)
+        run: |
+          for f in "$RUNNER_TEMP"/captures/*.png; do
+            sips -s format jpeg -s formatOptions 55 --resampleWidth 360 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "CAPTURE_DEBUT $(basename "$f")"; base64 -i "${f%.png}.jpg" | tr -d '\n'; echo; echo "CAPTURE_FIN"
+          done
+      - name: Conserver les captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures-simulateur
+          path: ${{ runner.temp }}/captures
+          retention-days: 7
+
+  testflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.publier
+    needs: verifier
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choisir la version de Xcode la plus récente
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Générer le projet
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Poser la clé App Store Connect (fichier temporaire)
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+      - name: Archiver (signature automatique)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cd ios
+          xcodebuild -project TeamApp.xcodeproj -scheme TeamApp -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/TeamApp.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            archive | tail -40
+      - name: Envoyer sur TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/TeamApp.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -40
+      - name: Effacer la clé
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

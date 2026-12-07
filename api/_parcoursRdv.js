@@ -79,6 +79,11 @@ const DEFAUTS = {
   valeur: { ecartMinH: 36, apresReservationMin: 180 },
   h1: { avantMin: 60, auPlusTardMin: 20 },
   rattrapage: { actif: true, apresMin: 5, jusquaMin: 15 },
+  // ⑦ Prospect SEUL dans la visio (05/12/2026, cas réel : prospect arrivé à
+  // 10 h 28 pour 10 h, 20 min d'attente, closer jamais prévenu). Seul depuis
+  // `apresMin` → cloche + SMS au closer ; toujours seul `escaladeMin` après →
+  // cloche + SMS aux admins. Veille jusqu'à `jusquaMin` après l'heure du RDV.
+  salleSeule: { actif: true, apresMin: 3, escaladeMin: 5, jusquaMin: 45 },
   // ActiveCampaign en direct (api/_activeCampaign.js, clé Vercel). Tags par
   // NOM. `nurturing` : automatisations dont le prospect sort à la réservation
   // (35 Élite, 26 Business, 32 ancien Élite).
@@ -584,6 +589,8 @@ const LIBELLES = {
   valeur_email: 'e-mail « ce que vous allez retirer de votre audit »', wa_veille: 'WhatsApp de confirmation de la veille',
   sms_veille: 'SMS de la veille (WhatsApp non remis)',
   sms_h1: 'SMS une heure avant', rattrapage: 'SMS de rattrapage (prospect absent)',
+  salle_seule_closer: 'alerte « prospect seul dans la visio » au closer',
+  salle_seule_admins: 'alerte « prospect seul dans la visio » aux admins',
 };
 
 async function tracerSurLead(leadId, etape, r) {
@@ -1142,6 +1149,144 @@ async function executerEtape(etape, it, ctx) {
   return ligne;
 }
 
+/* ═══ ⑦ Prospect seul dans la visio ═════════════════════════════════════ */
+
+/* Pure : depuis quand le prospect attend-il SEUL ? pr = présence Meet
+   (team-pilotage.fetchPresence). Renvoie l'instant (ms) ou null s'il n'est pas
+   seul. Jamais avant l'heure du RDV (un prospect en avance n'attend pas
+   encore) ; repart du départ du dernier membre de l'équipe sorti. */
+function salleSeuleDepuis(pr, debut) {
+  if (!pr || !pr.ok || pr.started === false) return null;
+  const ps = pr.participants || [];
+  if (ps.some(function (x) { return x.kind === 'equipe' && x.inRoom; })) return null;
+  const prospects = ps.filter(function (x) { return (x.kind === 'prospect' || x.kind === 'prospect_probable') && x.inRoom; });
+  if (!prospects.length) return null;
+  // Le plus ANCIEN prospect présent fixe le début de l'attente.
+  const arrivees = prospects.map(function (x) { return Date.parse(x.joinedAt || ''); }).filter(function (t) { return !isNaN(t); });
+  let depuis = Math.max(debut || 0, arrivees.length ? Math.min.apply(null, arrivees) : 0);
+  ps.forEach(function (x) {
+    if (x.kind !== 'equipe' || !x.leftAt) return;
+    const t = Date.parse(x.leftAt);
+    if (!isNaN(t)) depuis = Math.max(depuis, t);
+  });
+  return depuis;
+}
+
+function telDe(o) {
+  if (!o) return null;
+  const cles = ['phone', 'mobile', 'telephone', 'tel', 'phoneNumber', 'whatsapp'];
+  for (let i = 0; i < cles.length; i++) { const t = telE164(o[cles[i]]); if (t) return t; }
+  return null;
+}
+
+/* Le closer du RDV : compte (cloche) et mobile (fiche agenda, sinon fiche
+   équipe, sinon compte). */
+async function closerDuRdv(b) {
+  let fiche = null;
+  if (b.personId) {
+    try { const s = await db.collection('booking_config').doc(String(b.personId)).get(); fiche = s.exists ? (s.data() || {}) : null; } catch (_) { fiche = null; }
+  }
+  const uid = (fiche && fiche.firebaseUid) || null;
+  let tel = telDe(fiche);
+  if (!tel && uid) {
+    const membres = await lireMembres();
+    tel = telDe(membres.find(function (m) { return m && m.firebaseUid === uid; }));
+    if (!tel) { try { const u = await db.collection('users').doc(uid).get(); tel = u.exists ? telDe(u.data()) : null; } catch (_) { tel = null; } }
+  }
+  return { uid: uid, tel: tel };
+}
+
+/* Admins actifs (users.role === 'admin') : uid + mobile. */
+async function adminsActifs() {
+  const out = [];
+  const membres = await lireMembres();
+  const s = await db.collection('users').where('role', '==', 'admin').get();
+  s.forEach(function (d) {
+    const u = d.data() || {};
+    if (u.status === 'disabled' || u.status === 'archived') return;
+    const m = membres.find(function (x) { return x && x.firebaseUid === d.id; });
+    if (m && (m.active === false || m.departed === true)) return;
+    out.push({ uid: d.id, tel: telDe(m) || telDe(u) });
+  });
+  return out;
+}
+
+function hParis(ms) {
+  return new Date(ms).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).replace(':', ' h ');
+}
+
+async function veillerSalleSeule(it, ctx, o, sortie) {
+  const S = ctx.cfg.salleSeule || {};
+  if (S.actif === false) return;
+  const b = it.data;
+  if (b.outcome || b.status === 'cancelled' || !b.meetLink) return;
+  const debut = MT.bookingStartMs(b);
+  const now = o.now;
+  const apres = (S.apresMin || 3) * 60000;
+  if (!debut || now < debut + apres || now > debut + (S.jusquaMin || 45) * 60000) return;
+  const ets = ((b.parcoursRdv || {}).etapes) || {};
+  const dejaCloser = ets.salle_seule_closer;
+  if (dejaCloser && ets.salle_seule_admins) return;
+  if (dejaCloser && now - (dejaCloser.at || dejaCloser.reserveA || now) < (S.escaladeMin || 5) * 60000) return;
+
+  let pr = null;
+  try {
+    const TP = require('./team-pilotage');
+    const c = ctx.cache;
+    if (!c.R) c.R = await TP.loadRoster();
+    if (!c.persons) c.persons = await TP.loadPersons();
+    if (!c.meet) c.meet = {};
+    pr = await TP.fetchPresence(b, c.R, c.persons, c.meet);
+  } catch (e) { console.warn('[parcours-rdv] présence salle seule', e && e.message); return; }
+  const depuis = salleSeuleDepuis(pr, debut);
+  if (depuis == null || now - depuis < apres) return;
+
+  const etape = dejaCloser ? 'salle_seule_admins' : 'salle_seule_closer';
+  const ligne = { id: it.id, etape: etape, date: b.date, heure: b.time, attenteMin: Math.round((now - depuis) / 60000) };
+  sortie.detail.push(ligne);
+  if (ctx.simulation || !ctx.estTest(b)) { ligne.resultat = 'simule'; return; }
+  if ((await reserver(it.ref, etape)) !== 'ok') { ligne.resultat = 'deja'; return; }
+
+  const v = variablesDe(b, typeDe(b, ctx.typeMap));
+  const prospect = (v.prenom + ' ' + v.nom).trim() || 'Le prospect';
+  const telP = telE164((b.prospect || {}).telephone || (b.prospect || {}).tel);
+  const min = Math.max(1, Math.round((now - depuis) / 60000));
+  // Le lien BRUT de la visio : le lien suivi compterait un « clic du prospect ».
+  const lien = b.meetLink;
+  const closer = await closerDuRdv(b);
+  let uids, tels, texte;
+  if (etape === 'salle_seule_closer') {
+    uids = await destinatairesAlerte(b, 'closer');
+    tels = closer.tel ? [closer.tel] : [];
+    texte = '🚨 ' + prospect + ' vous attend SEUL dans la visio de ' + v.heure + ' depuis ' + min + ' min. Rejoignez-le maintenant : ' + lien
+      + (telP ? ' — ou appelez-le au ' + telP : '');
+  } else {
+    const admins = (await adminsActifs()).filter(function (a) { return a.uid !== closer.uid; });
+    uids = admins.map(function (a) { return a.uid; });
+    tels = admins.map(function (a) { return a.tel; }).filter(Boolean);
+    texte = '🚨 Personne de l\'équipe dans la visio de ' + v.heure + ' : ' + prospect + ' attend seul depuis ' + min + ' min. '
+      + (v.expert || 'Le closer') + ' a été prévenu à ' + hParis(dejaCloser.at || dejaCloser.reserveA || now) + ', sans effet. Visio : ' + lien
+      + (telP ? ' — prospect : ' + telP : '');
+  }
+  const nCloche = await alerter(uids, { type: 'salle_seule', leadId: b.leadId, leadName: prospect, texte: texte });
+  // SMS depuis le 09 : message interne, jamais au nom « adrienemily ».
+  const sms = [];
+  for (let i = 0; i < tels.length; i++) {
+    if (tels.indexOf(tels[i]) !== i) continue;
+    const r = await envoyerSms(tels[i], texte, 'numero');
+    sms.push({ ok: r.ok, id: r.id || null, erreur: r.erreur || null });
+  }
+  const smsOk = sms.filter(function (x) { return x.ok; }).length;
+  await noter(it.ref, etape, {
+    ok: nCloche > 0 || smsOk > 0, canal: 'alerte',
+    motif: 'attente_' + min + 'min:cloche_' + nCloche + ':sms_' + smsOk + '/' + sms.length + (tels.length ? '' : ':aucun_mobile'),
+    erreur: sms.filter(function (x) { return !x.ok; }).map(function (x) { return x.erreur; }).join(' | ') || null,
+  });
+  ligne.resultat = (nCloche || smsOk) ? 'envoye' : 'echec';
+  ligne.cloche = nCloche;
+  ligne.sms = smsOk + '/' + sms.length;
+}
+
 /* ═══ Un RDV, un passage ════════════════════════════════════════════════ */
 
 /* Le WhatsApp de la veille a-t-il échoué ? Refus immédiat (étape notée en
@@ -1221,6 +1366,9 @@ async function traiterRdv(it, ctx, sortie, o) {
      doublon, pas de rattrapage du passé. Coupé par `veilleAnciens: false`. */
   const ancien = motif === 'cree_avant_activation' && cfg.veilleAnciens !== false;
   if (motif && !ancien) return;
+  // ⑦ Prospect seul dans la visio : vaut aussi pour un RDV pris avant
+  // l'activation (l'agenda ne fait rien de tel).
+  await veillerSalleSeule(it, ctx, o, sortie);
   const debut = MT.bookingStartMs(b);
   if (ancien) {
     if (!debut || b.outcome) return;
@@ -1405,7 +1553,8 @@ module.exports = {
   lireConfig: lireConfig, passage: passage, envoyerTest: envoyerTest, apercuEmails: apercuEmails,
   surReponseWhatsapp: surReponseWhatsapp, lireModeleWhatsapp: lireModeleWhatsapp,
   // Exposés pour les tests
-  etapesDues: etapesDues, lireReponse: lireReponse, quandRappel: quandRappel, expertAvecRelais: expertAvecRelais, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
+  etapesDues: etapesDues, salleSeuleDepuis: salleSeuleDepuis, lireReponse: lireReponse, quandRappel: quandRappel, expertAvecRelais: expertAvecRelais, suiteNurturing: suiteNurturing, horsParcours: horsParcours, autreRdvAVenir: autreRdvAVenir, rdvPlusRecent: rdvPlusRecent, traiterRdv: traiterRdv,
   variablesDe: variablesDe, remplir: remplir, variableVide: variableVide, heureLisible: heureLisible, dateLisible: dateLisible,
+  envoyerSms: envoyerSms, statutSmsAlpha: statutSmsAlpha,
   telE164: telE164, estRdvDeTest: estRdvDeTest, emailConfirmation: emailConfirmation, emailValeur: emailValeur,
 };

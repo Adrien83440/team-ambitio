@@ -109,6 +109,7 @@ async function lire(jours) {
       const b = d.data() || {};
       const p = b.prospect || {};
       const a = (b.landing && b.landing.attribution) || {};
+      if (a.utm_source === 'sms_nrp') return; /* RDV né d'un SMS NRP automatique : pas du setting écrit */
       rdv.push({
         id: d.id, date: b.date || '', time: b.time || '', status: b.status || '',
         outcome: b.outcome || (b.result && b.result.outcome) || '',

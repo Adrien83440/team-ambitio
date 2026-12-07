@@ -116,7 +116,7 @@ function typeReservation(types, camp, cfg, setterSlug) {
   const t = typePublic(types, cfg);
   return t ? { type: t, setter: null, repli: false, public: true } : null;
 }
-function urlReservation(type, lead) {
+function urlReservation(type, lead, utm) {
   const nom = String(lead && (lead.nom || lead.fullName) || '').trim().split(/\s+/);
   let u = BASE_URL + '/booking.html?type=' + encodeURIComponent(type.slug || type.id);
   if (lead && lead.id) {
@@ -124,6 +124,7 @@ function urlReservation(type, lead) {
       + '&prenom=' + encodeURIComponent(nom[0] || '') + '&nom=' + encodeURIComponent(nom.slice(1).join(' '))
       + '&email=' + encodeURIComponent(lead.email || '') + '&tel=' + encodeURIComponent(lead.telephone || '');
   }
+  if (utm) Object.keys(utm).forEach(function (k) { if (utm[k]) u += '&' + k + '=' + encodeURIComponent(utm[k]); });
   return u;
 }
 
@@ -140,6 +141,9 @@ async function creerLien(o) {
   await db.collection('relance_liens').doc(t).set({
     type: o.type, campagneId: o.campagneId || null, inscriptionId: o.inscriptionId || null,
     leadId: o.leadId || null, test: o.test === true, clics: 0, creeA: Date.now(),
+    /* Hors campagne (SMS NRP, api/nrp-sms.js) : le lien porte lui-même son
+       choix de calendrier — 'setter' = type du setter assigné, lu au clic. */
+    lienRdv: (o.lienRdv === 'setter' || o.lienRdv === 'setting_ia') ? o.lienRdv : null, source: o.source || null,
   });
   return t;
 }

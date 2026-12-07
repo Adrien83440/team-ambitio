@@ -271,12 +271,14 @@ async function actionAnalyze(req, res, body, auth) {
 // `q` = query string (cron) ou corps JSON (bouton de la page). La page peut
 // remonter plus loin que 30 jours : au-delà, Google n'a plus les segments et
 // l'appel ressort en « vidéo seule » (retrouvée dans le Drive) ou « rien ».
-async function actionSync(req, res, q, maxDays) {
+async function actionSync(req, res, q, maxDays, t0) {
   q = q || {};
   const days = Math.min(Math.max(parseInt(q.days, 10) || 7, 1), maxDays || 30);
   const dry = q.dry === '1' || q.dry === 'true' || q.dry === true;
   const max = Math.min(Math.max(parseInt(q.max, 10) || 6, 1), 25);
-  const started = Date.now();
+  // t0 : début de la requête quand le rattrapage des analyses a déjà pris du
+  // temps avant (cron) — le budget de la synchro en est diminué d'autant.
+  const started = t0 || Date.now();
 
   const r = await closingBookings(days);
   const out = {
@@ -346,6 +348,66 @@ async function actionSync(req, res, q, maxDays) {
   res.status(200).json(out);
 }
 
+// ─── Rattrapage des analyses IA (04/12/2026, demande d'Adrien) ───────────
+// Des replays « prêts » n'ont jamais été analysés (importés avant l'analyse
+// IA, ou analyse coupée par le budget). Le cron en analyse quelques-uns par
+// passage tant que _config/replay_rattrapage.restant > 0 — les plus récents
+// d'abord, seulement les RDV à issue saisie (close, non close, offre,
+// disqualifié) avec une vraie conversation. Rien d'autre n'est modifié : même
+// fonction que le bouton « Analyser » (bookings.replay.analysis + objections).
+//   _config/replay_rattrapage = { restant, depuis:'AAAA-MM-JJ', fait:[{id,at}],
+//     essais:{id:n}, dernierPassage } — posé à la main (Admin SDK), jamais par
+//   une page. restant à 0 ou document absent = rien ne se passe.
+// Compté comme une demande de l'équipe (uid 'rattrapage') : la coupure
+// automatique de fin de budget ne le bloque pas, le plafond mensuel si.
+const RATTRAPAGE_PAR_PASSAGE = 5;
+const RATTRAPAGE_ISSUES = { close: 1, non_close: 1, offre: 1, disqualifie: 1 };
+async function rattrapageAnalyses() {
+  const cref = db.collection('_config').doc('replay_rattrapage');
+  const cs = await cref.get();
+  const cfg = cs.exists ? (cs.data() || {}) : {};
+  const restant = Math.max(0, Math.floor(Number(cfg.restant) || 0));
+  if (!restant) return null;
+  const depuis = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.depuis || '')) ? cfg.depuis : '2026-08-01';
+  const essais = cfg.essais && typeof cfg.essais === 'object' ? cfg.essais : {};
+  const snap = await db.collection('bookings').where('date', '>=', depuis).get();
+  const cand = [];
+  snap.forEach(function (d) {
+    const b = d.data() || {};
+    const rp = b.replay || {};
+    if (rp.status !== 'ready' || rp.analysisAt || !Number(rp.chunks)) return;
+    if (!RATTRAPAGE_ISSUES[b.outcome] || (Number(rp.entriesCount) || 0) < 40) return;
+    if ((Number(essais[d.id]) || 0) >= 2) return;
+    cand.push({ id: d.id, b: b });
+  });
+  cand.sort(function (a, b) { return String(a.b.date) < String(b.b.date) ? 1 : -1; });
+  const lot = cand.slice(0, Math.min(RATTRAPAGE_PAR_PASSAGE, restant));
+  const fait = [], erreurs = [];
+  await Promise.all(lot.map(async function (x) {
+    try {
+      const rp = x.b.replay || {};
+      const entries = await MT.readEntries(x.id, rp.chunks);
+      if (!entries.length) { erreurs.push({ id: x.id, error: 'no_transcript' }); return; }
+      const r = await require('./_aiClosing').analyzeClosing(x.id, x.b, MT.transcriptForAi(entries, rp.speakers || []), { uid: 'rattrapage' });
+      if (r.ok) fait.push(x.id); else erreurs.push({ id: x.id, error: String(r.error || 'erreur') });
+    } catch (e) { erreurs.push({ id: x.id, error: e.message || String(e) }); }
+  }));
+  const now = Date.now();
+  const patch = {
+    restant: Math.max(0, restant - fait.length),
+    dernierPassage: { at: now, analyses: fait.length, erreurs: erreurs.length, candidatsRestants: Math.max(0, cand.length - fait.length) },
+  };
+  if (fait.length) patch.fait = admin.firestore.FieldValue.arrayUnion.apply(null, fait.map(function (id) { return { id: id, at: now }; }));
+  if (erreurs.length) {
+    patch.essais = {};
+    erreurs.forEach(function (e) { patch.essais[e.id] = admin.firestore.FieldValue.increment(1); });
+  }
+  // Plus rien à analyser : on arrête, même s'il restait du quota.
+  if (cand.length - fait.length <= 0 && !erreurs.length) patch.restant = 0;
+  await cref.set(patch, { merge: true });
+  return { analyses: fait.length, erreurs: erreurs, restant: patch.restant };
+}
+
 // ─── Handler ─────────────────────────────────────────────────────────────
 module.exports = async (req, res) => {
   const secret = process.env.CRON_SECRET;
@@ -362,7 +424,14 @@ module.exports = async (req, res) => {
   try {
     if (isCron) {
       if (action && action !== 'sync') { res.status(400).json({ ok: false, error: 'cron_sync_only' }); return; }
-      await actionSync(req, res, req.query);
+      // Rattrapage des analyses d'abord (au plus un lot), dans son propre
+      // try : il ne doit jamais empêcher la synchro du jour.
+      const t0 = Date.now();
+      try {
+        const rt = await rattrapageAnalyses();
+        if (rt) console.log('[replay-closing] rattrapage', JSON.stringify(rt));
+      } catch (e) { console.error('[replay-closing] rattrapage', e.message); }
+      await actionSync(req, res, req.query, undefined, t0);
       return;
     }
 

@@ -64,3 +64,6 @@ migrate-clients.html
 retargeting-migrate.html
 retargeting-data.js
 sales-suivi-client.html
+
+# App iPhone (05/12/2026) — code natif compilé par GitHub, jamais servi par Vercel
+ios/

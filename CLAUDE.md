@@ -733,6 +733,24 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   page relais (plus de 302 direct). La page vidéo intègre le calendrier (`booking.html?…&embed=1`, hauteur par le message
   `bk_height`, redirection de toute la page à la confirmation) : à côté de la vidéo sur ordinateur, dessous sur téléphone.
 
+- **SMS automatiques après NRP (05/12/2026, demande d'Adrien)** : `api/nrp-sms.js` (cron */10, onglet « 📞 SMS NRP » de
+  `admin-relances.html`). Fiche en NRP 1 / NRP 2 → 1er SMS ; NRP 3 / All NRP → dernier SMS + e-mail (compte d'envoi des Relances).
+  Une fois par étape et par fiche. Lien court `/r/{jeton}` (voir « Attribution » plus bas : Audit stratégique marqué Setting IA depuis le 05/12/2026 ; les liens
+  déjà envoyés avec `lienRdv: 'setter'` gardent le calendrier du setter assigné). Les fiches n'ont pas de date de passage en NRP : à l'allumage et au passage en production, le module PHOTOGRAPHIE les
+  fiches déjà en NRP (`nrp_sms/{leadId}.base`), qui ne reçoivent rien tant qu'elles restent à cette étape ; leads entrés (ou
+  revenus par opt-in) depuis plus de `maxAgeJours` (60) ignorés. Exclusions du module Relances (`Core.exclusion`), SAUF rappel
+  programmé et opt-in récent (normaux après un NRP) ; plage et fériés de `_config/relances` ; détecteur de prix ; plafond / jour.
+  `_config/nrp_sms` : `actif` FAUX et `modeTest` VRAI par défaut (seul le portable de test de `_config/relances` reçoit, le reste
+  est noté `aBlanc`) ; production = « PRODUCTION » tapé. Données Admin SDK seul : `nrp_sms/{leadId}`, `nrp_sms_compteurs/{jour}`.
+  Sur la fiche : ajouts `communications` (`source: 'nrp_sms'`) et `timeline_history`. Aucun WhatsApp avant RDV (décision du 10/08).
+  **Personnalisation (05/12/2026, 2e demande d'Adrien)** : `{{accroche}}` = UNE phrase tirée du questionnaire par des règles FIXES
+  (jamais d'IA, les SMS partent sans relecture) : réponse à « Qu'est-ce qui vous pèse le plus ? » (5 douleurs), sinon
+  `quiz.pilier_prioritaire` (4 piliers), sinon « a rempli un questionnaire », sinon neutre ; textes modifiables
+  (`_config/nrp_sms.accroches`). La lecture de la douleur vit dans `api/_profilQuiz.js` (sortie telle quelle de
+  `_parcoursSuite.js`, qui l'importe : une seule règle pour les séquences d'après-RDV et les SMS). Textes en alphabet GSM
+  (ni ê, ç, ’, « ») ; typographie collée remplacée à l'envoi (`nettoyerSms`), prénom hors alphabet ramené à sa lettre de base (`gsm`). **3e demande (05/12/2026)** : `{{detail}}` = une ou deux de SES réponses en phrase courte (`DETAILS_SMS`, ordre `PRIORITE_DETAILS` selon la douleur, la durée en 2e ; rang lu dans `miroirsIdx` de `_profilQuiz.js`) et `{{objectif}}` = son résultat voulu à 12 mois + l'offre des 30 min ; au-delà de 3 segments le serveur retire la 2e phrase, la 1re, puis l'objectif (`valeursSms`). Expéditeur = prénom du setter, jamais une adresse e-mail (`premierMot`) ; l'essai prend le prénom de l'admin dans l'équipe. Les anciens textes par défaut enregistrés sont remplacés d'office (`ANCIENS_TEXTES`). **4e demande (05/12/2026)** : SMS en paragraphes (salutation / pourquoi / sa situation / objectif / lien sur sa ligne) et envoyés au nom « adrienemily » (`PR.envoyerSms` de `_parcoursRdv.js`, service d'envoi de `_config/twilio`, numéros +33 seulement) ; non livré (Twilio `undelivered` / `failed`, lu entre 3 min et 3 h) → renvoyé une fois depuis le 09 (`repliNonLivres`, trace `envois.{etape}.repli`). Le prospect ne peut pas répondre à ce nom. **Rattrapage (05/12/2026)** : `rattrapageDepuis` de `_config/nrp_sms` (bouton « Simuler le rattrapage des leads entrés depuis 7 jours » puis « Lancer », `rattrapageJours` ≤ 30) : une fiche photographiée à l'activation mais entrée (ou revenue par opt-in) depuis cette date reçoit quand même son SMS. **Attribution (05/12/2026, décision d'Adrien)** : un RDV né d'une action automatique n'est attribué à AUCUN setter. Le lien du SMS (`lienRdv: 'setting_ia'`) ouvre TOUJOURS l'Audit stratégique public (`typePublic`) avec `utm_source=sms_nrp&utm_medium=setting_ecrit` → « Setting IA · SMS NRP » (`StatsCore.settingIA`), pas de commission ; exclu des « RDV réservés par le lien » du setting écrit. Le SMS est signé du prénom du setter assigné, sinon du setter de repli. Chaque envoi porte
+  `variante` ; l'onglet compte par étape × accroche envoyés → lien ouvert (`relance_liens.clics`) → RDV pris sous 14 jours
+  (au dernier SMS parti avant le RDV) ; la simulation montre le texte exact de chaque prospect.
 - **Qualité par pub + API Conversions Meta (12/11/2026, brief « Outil 2 »)** :
   - **Capture** : à chaque opt-in, bloc `leads/{id}.metaIds` (eventId du Lead navigateur, `fbp`/`fbc`,
     fbclid, user-agent, IP si appel direct, ad/adset/campaign id, `allowed` = pixel autorisé chez ce
@@ -937,6 +955,24 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   consultations), image `media/booking/apercu-rdv.jpg`, icône d'onglet `media/booking/icone-rdv.png`. Non traité : un aperçu propre à
   chaque consultation (il faudrait une page rendue côté serveur).
 
+- **Aide Team — mode « 📊 Analyse » et dictée (04/12/2026, demande de Vincent validée par Adrien)** : la bulle « ? » (`aide-widget.js`)
+  garde l'aide technique pour tous (`api/aide-ask.js`, fiches pratiques, inchangée) ; les ADMINS ont en plus la bascule « 🔧 Technique /
+  📊 Analyse » (une conversation par mode). Le mode Analyse appelle `api/ai-ask.js` (`mode: 'analyse'`, tâche `ask_analyse`, Opus, 8 tours,
+  budget de 200 s, route à 300 s) : outils de CHIFFRES de `api/_aiTools.js` (inchangés) + outils de CONTENU en lecture seule de
+  `api/_aiToolsQuali.js` : `closings_dossiers` (RDV de vente à issue saisie : note du closer, questionnaire `LqsCore.questionnaireOf`, offre
+  vendue `closeData.offre`, analyse IA `replay.analysis`), `closing_transcript_search` (mots dans les transcriptions, extraits),
+  `closing_transcript`, `setting_calls` (`call_logs.aiCall`), `objections_detail` (`ai_objections`), `coaching_dossiers` (comptes rendus des
+  séances). Chaque outil renvoie `couverture` (combien de dossiers lus, combien avec analyse) et coupe sa liste à `BUDGET` caractères en le
+  disant : les consignes imposent une ligne « Base : … », des comptes plutôt que des pourcentages sous 20 cas, des citations exactes et un
+  lien vers la fiche. Ces outils ne sont PAS exposés au serveur MCP ni à ⌘K. Plafond : `_config/aide.analyseDailyLimit` questions par jour et
+  par admin (10 par défaut, choix d'Adrien ; compteur `aide_usage/{uid}_{jour}_analyse`, une question en échec n'est pas comptée). Journal :
+  `aide_conversations` (`mode: 'analyse'`, page « 📊 Analyse »), lisible dans Admin → Aide Team. La définition Élite / Business vient du
+  cerveau `_config/ai_context`. **Dictée 🎙** (tous) : reconnaissance vocale du navigateur, le texte arrive dans le champ et se relit avant
+  l'envoi ; rien n'est enregistré, pas de réponse lue à voix haute (l'orbe vocal retiré le 06/11/2026 ne revient pas). **Rattrapage des
+  analyses de closing** : le cron de `api/replay-closing.js` analyse 5 replays « prêts » sans analyse par passage tant que
+  `_config/replay_rattrapage.restant > 0` (les plus récents, issue saisie, 40 prises de parole au moins ; 2 essais au plus par RDV ; trace
+  `fait`, `dernierPassage`). Non traité : closes sans RDV porteur (absents de `closings_dossiers`), une fiche pratique sur le mode Analyse.
+
 - **Contrôle des closings et des settings (30/11/2026, demande d'Adrien)** : en haut de `sales-commissions.html` (vue liste, admins seuls),
   `commissions-controle.js` : UN close du mois par ligne (`FunnelCore.loadCloses`, jamais recodé), rapproché des lignes de commission par
   `dealKey` (`{bookingId}_closing|_setting`, `lead_{id}_…` ; mois affiché et voisins). Règle de lecture `analyser` (fonction pure) : ligne en
@@ -1012,7 +1048,15 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   « déplacer » / réponse ambiguë → alerte setter, `whatsapp-webhook.js` → `surReponseWhatsapp`) — **lecture des réponses (03/12/2026, après une erreur réelle)** : report reconnu SEULEMENT s'il vient du prospect (action de report ou indisponibilité à la 1re personne ; « Claire n'est plus disponible ? » ne compte pas), jamais d'accusé automatique si le message confirme quelque part ou dépasse 200 caractères (setter alerté, rien envoyé) ; l'accusé dit aujourd'hui / demain / lundi selon l'heure de Paris (`quandRappel`). RDV repris d'un membre parti (`bookings.transfertMembre`) : la veille, `{{2}}` devient « Anthony (je prends le relais de Claire) » (`expertAvecRelais`, même mot dans le SMS de repli) ⑤ SMS + lien
   COURT (`https://team.alteore.com/m/{code}`, 6 caractères, demande d'Adrien du 27/11/2026 : `lienCourt` de `_parcoursRdv.js`, code gardé dans `meet_codes/{code}` et `bookings.parcoursRdv.lienCourt`, ouvert par `api/meet-link.js` ; les e-mails gardent le lien suivi long)
   1 h avant ⑥ rattrapage +5 à +15 min si l'API Meet dit le prospect ABSENT (illisible → rien), SMS + alerte closer
-  (cloche `inbox_notifications`). Consultations concernées : `booking_config/_types[].notifications.parcoursRdv`
+  (cloche `inbox_notifications`) ⑦ **prospect SEUL dans la visio** (05/12/2026, cas réel : prospect entré à 10 h 28 pour
+  10 h, 20 min d'attente, closer hors ligne, rien n'était prévu pour ce cas — le ⑥ s'arrête dès que le prospect est là) :
+  de +3 à +45 min, prospect dans la salle sans aucun membre de l'équipe depuis 3 min (`salleSeuleDepuis`, jamais compté
+  avant l'heure du RDV, repart du départ du dernier membre sorti) → cloche + SMS depuis le 09 au closer (mobile de sa fiche
+  agenda, sinon fiche équipe, sinon compte), lien Meet BRUT ; toujours seul 5 min après → cloche + SMS aux admins actifs
+  (`users.role == 'admin'`). Étapes `salle_seule_closer` / `salle_seule_admins` (une fois par RDV), réglages
+  `_config/parcours_rdv.salleSeule` (`actif`, `apresMin` 3, `escaladeMin` 5, `jusquaMin` 45). Vaut aussi pour un RDV pris
+  avant l'activation ; suit le mode test du parcours. Pilotage affiche « 🚨 personne de l'équipe dans la salle ».
+  Consultations concernées : `booking_config/_types[].notifications.parcoursRdv`
   — le même drapeau efface les rappels de l'agenda dans les Cloud Functions (`_abParcoursRdvPrend` : confirmation
   e-mail/SMS, J-1, H-1), SEULEMENT pour les RDV que le parcours prend vraiment. Réglages `_config/parcours_rdv`
   (`actif` faux par défaut, `modeTest` vrai par défaut = seuls les RDV au téléphone / e-mail de test de

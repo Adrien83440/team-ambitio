@@ -681,6 +681,8 @@ function rdvRow(b) {
     else if (pr.started) sig.push('<span class="pill pill-warn">📹 Prospect pas encore entré</span>');
     else if (b.phase === 'live') sig.push('<span class="pill pill-warn">📹 Salle encore vide</span>');
     if (!past && s.teamInRoom && !s.prospectInRoom) sig.push('<span class="pill pill-mute">équipe seule dans la salle</span>');
+    // Le prospect attend sans personne de l'équipe (alerte ⑦ du parcours RDV).
+    if (!past && s.prospectInRoom && !s.teamInRoom) sig.push('<span class="pill pill-bad">🚨 personne de l’équipe dans la salle</span>');
     if (pr.participants && pr.participants.length) {
       parts = '<div class="pl-parts">' + pr.participants.map(function (p) {
         var k = p.kind === 'equipe' ? '🟦' : (p.kind === 'prospect' || p.kind === 'prospect_probable' ? '🟩' : (p.kind === 'bot' ? '🤖' : '⬜'));

@@ -143,6 +143,7 @@
     if (!b) return '';
     var att = (b.landing && b.landing.attribution) || {};
     var src = att.utm_source || '', med = att.utm_medium || '', camp = att.utm_campaign || '';
+    if (med === 'setting_ecrit' && src === 'sms_nrp') return 'SMS automatique après NRP (Setting IA, aucun setter)';
     if (med === 'setting_ecrit') return 'Lien du setting écrit Instagram / Facebook (agent IA de la société)';
     var bouts = [];
     if (src) bouts.push(src);
