@@ -1,11 +1,13 @@
 // ============================================================================
 // scripts/site-chiffres-e2.js — met en ligne les chiffres du site adrienemily.com
-// alignés sur le business plan E-2 (07/12/2026, PR #44)
+// alignés sur le business plan E-2 (07/12/2026, PR #44, puis 2e passage)
 // ----------------------------------------------------------------------------
 // Fait ce qu'Adrien ferait à la main :
-//   1. Site & pages (site_config/public) : années d'expérience 26 → 25,
-//      note Trustpilot 4,8 → 4,6, nombre d'avis 20. Seuls ces trois champs
-//      sont écrits (updateMask), le reste de la config ne bouge pas.
+//   1. Site & pages (site_config/public) : dirigeants 206 → 200 (2e passage ;
+//      1er passage : expérience 25, Trustpilot 4,6 · 20 avis). Seuls les champs
+//      de CIBLE sont écrits (updateMask), le reste de la config ne bouge pas.
+//      Les heures gagnées par semaine ne sont plus affichées (choix d'Adrien
+//      du 07/12/2026) : le champ heuresSemaine reste en base, sans effet.
 //   2. Tunnel « site » : redépose la variante A des 4 pages (accueil, about,
 //      product, contacts-page) avec le HTML du repo.
 //
@@ -28,7 +30,7 @@ const R = require('./_firestore-rest.js');
 
 const APPLY = process.argv.indexOf('--apply') >= 0;
 const BUCKET = 'ambitio-team.firebasestorage.app';
-const BASE = '20a2f90'; // main juste avant la correction
+const BASE = 'b48c82e'; // main juste avant ce 2e passage (PR #44 en ligne)
 const ROOT = path.join(__dirname, '..');
 const PAGES = [
   { slug: 'accueil',       file: 'site-adrienemily/index.html' },
@@ -36,7 +38,7 @@ const PAGES = [
   { slug: 'product',       file: 'site-adrienemily/product.html' },
   { slug: 'contacts-page', file: 'site-adrienemily/contacts-page.html' }
 ];
-const CIBLE = { experienceAns: 25, note: '4,6', avis: 20 };
+const CIBLE = { dirigeants: 200, experienceAns: 25, note: '4,6', avis: 20 };
 
 async function uploadHtml(storagePath, html, version) {
   const token = await R.tokenFor('https://www.googleapis.com/auth/devstorage.read_write');
@@ -72,10 +74,11 @@ async function downloadHtml(storagePath) {
   const cfg = sc.data.config || {};
   const st = cfg.stats || {}, tp = cfg.trustpilot || {};
   console.log('site_config/public (version ' + (sc.data.version || '?') + ')');
+  console.log('  stats.dirigeants    : ' + st.dirigeants + '  →  ' + CIBLE.dirigeants);
   console.log('  stats.experienceAns : ' + st.experienceAns + '  →  ' + CIBLE.experienceAns);
   console.log('  trustpilot.note     : ' + JSON.stringify(tp.note) + '  →  ' + JSON.stringify(CIBLE.note));
   console.log('  trustpilot.avis     : ' + JSON.stringify(tp.avis) + '  →  ' + CIBLE.avis);
-  console.log('  (inchangés : dirigeants ' + st.dirigeants + ', margePct ' + st.margePct + ', heuresSemaine ' + st.heuresSemaine + ')');
+  console.log('  (inchangés : margePct ' + st.margePct + ', heuresSemaine ' + st.heuresSemaine + ' — plus affiché)');
 
   // ── 2. Pages du tunnel « site » ──────────────────────────────────────────
   const tunnels = await R.runQuery({ from: [{ collectionId: 'tunnels' }], where: R.ff('slug', 'EQUAL', 'site') });
@@ -111,9 +114,9 @@ async function downloadHtml(storagePath) {
 
   // ── Écritures ────────────────────────────────────────────────────────────
   await R.patchDoc('site_config/public',
-    { config: { stats: { experienceAns: CIBLE.experienceAns }, trustpilot: { note: CIBLE.note, avis: CIBLE.avis } },
+    { config: { stats: { dirigeants: CIBLE.dirigeants, experienceAns: CIBLE.experienceAns }, trustpilot: { note: CIBLE.note, avis: CIBLE.avis } },
       version: (Number(sc.data.version) || 0) + 1, updatedAt: new Date() },
-    ['config.stats.experienceAns', 'config.trustpilot.note', 'config.trustpilot.avis', 'version', 'updatedAt']);
+    ['config.stats.dirigeants', 'config.stats.experienceAns', 'config.trustpilot.note', 'config.trustpilot.avis', 'version', 'updatedAt']);
   console.log('  site_config/public patché.');
 
   if (plan.length) {
