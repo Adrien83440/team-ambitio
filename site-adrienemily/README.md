@@ -72,7 +72,7 @@ Firestore `site_config`, Admin SDK : aucune règle à déployer).
 
 - **Page Programmes (`product.html`)** : contenu réécrit le 28/09/2026 d'après
   le brief offres (vouvoiement, aucun prix, Elite = accompagnement jamais
-  « formation », chiffres validés uniquement : +200 dirigeants, 13 M€, 4,8/5).
+  « formation », chiffres validés uniquement : +200 dirigeants, 13 M€, 4,6/5 sur 20 avis au 07/12/2026).
   Ses CTA pointent **en dur** vers
   `booking.html?type=call_strat_phenix_all` (sans `data-site-cta`) : l'URL CTA
   de « Site & pages » ne s'applique plus à cette page. Le CTA Titan est un

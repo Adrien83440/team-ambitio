@@ -8,7 +8,7 @@
 <link rel="canonical" href="https://www.adrienemily.com/about">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Entrepreneurs avant tout. Comme toi. — Adrien &amp; Emily">
-<meta property="og:description" content="Plus de 26 ans d'expérience entrepreneuriale cumulée, +200 dirigeants accompagnés en France.">
+<meta property="og:description" content="Plus de 25 ans d'expérience cumulée en direction d'entreprise et management d'équipes, +200 dirigeants accompagnés en France.">
 <meta property="og:url" content="https://www.adrienemily.com/about">
 <meta property="og:image" content="https://lh3.googleusercontent.com/d/1Y057woWFhBguJWPmEDzuCHL-X1FSRQLe=w1200-rw">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -195,6 +195,7 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
 .stats-in{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;text-align:center}
 .stat b{display:block;font-family:'Sora',Arial,sans-serif;font-size:clamp(28px,3.4vw,40px);font-weight:800;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .stat span{font-size:13.5px;color:var(--muted)}
+.stats-note{margin:16px auto 0;text-align:center;font-size:12px;line-height:1.5;color:var(--muted);opacity:.85}
 
 /* CTA final */
 .final{background:linear-gradient(180deg,rgba(59,130,246,.1) 0%,rgba(249,115,22,.06) 100%);border:1px solid rgba(249,115,22,.3);border-radius:26px;padding:64px 30px;text-align:center;position:relative;overflow:hidden}
@@ -305,10 +306,11 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
 <!-- ═══════════ CHIFFRES ═══════════ -->
 <div class="stats">
   <div class="wrap stats-in">
-    <div class="stat rv"><b><span data-count="26" data-prefix="+" data-suffix=" ans" data-site-count="experienceAns">0</span></b><span>D'expérience entrepreneuriale cumulée</span></div>
+    <div class="stat rv"><b><span data-count="25" data-prefix="+" data-suffix=" ans" data-site-count="experienceAns">0</span></b><span>D'expérience cumulée en direction d'entreprise et management d'équipes</span></div>
     <div class="stat rv d1"><b><span data-count="200" data-prefix="+" data-site-count="dirigeants">0</span></b><span>Dirigeants accompagnés en France</span></div>
-    <div class="stat rv d2"><b><span data-count="36" data-prefix="+" data-suffix="%" data-site-count="margePct">0</span></b><span>D'augmentation de marge en moyenne</span></div>
+    <div class="stat rv d2"><b><span data-count="36" data-prefix="+" data-suffix="%" data-site-count="margePct">0</span></b><span>De marge en moyenne, déclarée par nos clients</span></div>
   </div>
+  <p class="wrap stats-note">Moyenne établie à partir des retours de nos clients : certains font plus, d'autres un peu moins.</p>
 </div>
 
 <!-- ═══════════ CTA FINAL ═══════════ -->
@@ -569,6 +571,11 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
     var tp = cfg.trustpilot || {};
     var tpEl = document.querySelector('[data-site-tp]');
     if (tpEl && tp.note) tpEl.textContent = tp.note + '/5';
+    var tpAv = document.querySelectorAll('[data-site-tp-avis]');
+    for (var av = 0; av < tpAv.length; av++) {
+      if (tp.avis > 0) tpAv[av].textContent = ' · ' + tp.avis + ' avis';
+      else tpAv[av].style.display = 'none';
+    }
     var trustBox = document.querySelector('.trust');
     if (trustBox && tp.visible === false) trustBox.style.display = 'none';
     var mqIn = document.getElementById('mqIn');
