@@ -223,17 +223,19 @@ textarea.sw-code{min-height:340px;font-family:var(--font-m,monospace);font-size:
           <div class="sub">Affichés sur l'accueil (bandeau + bulles de la photo) et la page À propos. Les compteurs s'animent avec ces valeurs.</div>
           <div class="sw-nums">
             <div class="sw-num"><span class="sw-lbl">Dirigeants accompagnés</span><input class="sw-in" type="number" min="0" data-cfg="stats.dirigeants"><small>« +200 dirigeants accompagnés »</small></div>
-            <div class="sw-num"><span class="sw-lbl">Marge moyenne (%)</span><input class="sw-in" type="number" min="0" data-cfg="stats.margePct"><small>« +36 % de marge en moyenne »</small></div>
+            <div class="sw-num"><span class="sw-lbl">Marge moyenne (%)</span><input class="sw-in" type="number" min="0" data-cfg="stats.margePct"><small>« +36 % de marge en moyenne, déclarée par nos clients »</small></div>
             <div class="sw-num"><span class="sw-lbl">Heures gagnées / semaine</span><input class="sw-in" type="number" min="0" data-cfg="stats.heuresSemaine"><small>« +7 h gagnées par semaine »</small></div>
-            <div class="sw-num"><span class="sw-lbl">Années d'expérience</span><input class="sw-in" type="number" min="0" data-cfg="stats.experienceAns"><small>« +26 ans d'expérience » (À propos)</small></div>
+            <div class="sw-num"><span class="sw-lbl">Années d'expérience</span><input class="sw-in" type="number" min="0" data-cfg="stats.experienceAns"><small>« +25 ans d'expérience cumulée » (À propos)</small></div>
           </div>
         </div>
 
         <div class="sw-card" style="margin-top:14px">
           <h2>⭐ Avis Trustpilot</h2>
-          <div class="sub">La pastille « 4,8/5 sur Trustpilot » sous les témoignages de l'accueil.</div>
+          <div class="sub">La pastille « 4,6/5 sur Trustpilot · 20 avis » (accueil et Programmes). Relevé du 07/12/2026.</div>
           <span class="sw-lbl">Note affichée</span>
-          <input class="sw-in" style="max-width:120px" data-cfg="trustpilot.note" placeholder="4,8">
+          <input class="sw-in" style="max-width:120px" data-cfg="trustpilot.note" placeholder="4,6">
+          <span class="sw-lbl">Nombre d'avis (0 = masqué)</span>
+          <input class="sw-in" style="max-width:120px" type="number" min="0" data-cfg="trustpilot.avis" placeholder="20">
           <label class="sw-chk"><input type="checkbox" data-cfg="trustpilot.visible"> Afficher la pastille Trustpilot</label>
         </div>
 

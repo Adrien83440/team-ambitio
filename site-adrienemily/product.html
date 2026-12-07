@@ -320,7 +320,7 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
   <div class="wrap stats-in">
     <div class="stat rv"><b><span data-count="200" data-prefix="+" data-site-count="dirigeants">0</span></b><span>Dirigeants accompagnés</span></div>
     <div class="stat rv d1"><b><span data-count="13" data-suffix="&nbsp;M€">0</span></b><span>Générés collectivement par nos clients</span></div>
-    <div class="stat trust rv d2"><b data-site-tp>4,8/5</b><span class="s" id="trustStars"></span><span>sur Trustpilot</span></div>
+    <div class="stat trust rv d2"><b data-site-tp>4,6/5</b><span class="s" id="trustStars"></span><span>sur Trustpilot<span data-site-tp-avis> · 20 avis</span></span></div>
   </div>
 </div>
 
@@ -798,6 +798,11 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
     var tp = cfg.trustpilot || {};
     var tpEl = document.querySelector('[data-site-tp]');
     if (tpEl && tp.note) tpEl.textContent = tp.note + '/5';
+    var tpAv = document.querySelectorAll('[data-site-tp-avis]');
+    for (var av = 0; av < tpAv.length; av++) {
+      if (tp.avis > 0) tpAv[av].textContent = ' · ' + tp.avis + ' avis';
+      else tpAv[av].style.display = 'none';
+    }
     var trustBox = document.querySelector('.trust');
     if (trustBox && tp.visible === false) trustBox.style.display = 'none';
     var mqIn = document.getElementById('mqIn');

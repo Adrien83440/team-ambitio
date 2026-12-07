@@ -536,6 +536,11 @@ footer::before{content:"";position:absolute;top:-1px;left:0;right:0;height:1px;b
     var tp = cfg.trustpilot || {};
     var tpEl = document.querySelector('[data-site-tp]');
     if (tpEl && tp.note) tpEl.textContent = tp.note + '/5';
+    var tpAv = document.querySelectorAll('[data-site-tp-avis]');
+    for (var av = 0; av < tpAv.length; av++) {
+      if (tp.avis > 0) tpAv[av].textContent = ' · ' + tp.avis + ' avis';
+      else tpAv[av].style.display = 'none';
+    }
     var trustBox = document.querySelector('.trust');
     if (trustBox && tp.visible === false) trustBox.style.display = 'none';
     var mqIn = document.getElementById('mqIn');

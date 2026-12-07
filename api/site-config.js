@@ -34,8 +34,8 @@ const Legal = require('./_legal');
 const DOC = () => db.collection('site_config').doc('public');
 
 const DEFAULTS = {
-  stats: { dirigeants: 200, margePct: 36, heuresSemaine: 7, experienceAns: 26 },
-  trustpilot: { note: '4,8', visible: true },
+  stats: { dirigeants: 200, margePct: 36, heuresSemaine: 7, experienceAns: 25 },
+  trustpilot: { note: '4,6', avis: 20, visible: true },
   ctaUrl: 'https://team.alteore.com/alteoforms-render.html?id=MIdcp9T5fczESwm6zUEE',
   secteurs: ['Retail', 'Restauration', 'Artisanat', 'Bien-être', 'Services', 'BTP', 'Commerce', 'Boulangerie', 'Épicerie', 'Beauté'],
   photos: {
@@ -80,7 +80,11 @@ function sanitize(raw) {
   };
 
   const tp = (c.trustpilot && typeof c.trustpilot === 'object') ? c.trustpilot : {};
-  out.trustpilot = { note: s(tp.note, 8) || DEFAULTS.trustpilot.note, visible: tp.visible !== false };
+  out.trustpilot = {
+    note:    s(tp.note, 8) || DEFAULTS.trustpilot.note,
+    avis:    n(tp.avis, 0, 1000000, DEFAULTS.trustpilot.avis),
+    visible: tp.visible !== false
+  };
 
   out.ctaUrl = url(c.ctaUrl) || DEFAULTS.ctaUrl;
 
