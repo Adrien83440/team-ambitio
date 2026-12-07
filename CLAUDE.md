@@ -947,6 +947,14 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   setting IA ». Affichage seul : aucune écriture, la classe du RDV ne change pas (Self Booking sur le lien public). Non traité : une
   catégorie « Setting IA » à part dans Set NB / Close SB / funnel.
 
+- **Page de réservation publique (03/12/2026, demande d'Adrien)** : `booking.html` montre au prospect le nom de la consultation SANS
+  le nom entre parenthèses de la fin (`bkPublicLabel` : « … (claire) » sert à l'équipe ; le RDV garde `typeLabel` complet, même règle que
+  les e-mails du parcours RDV), affiche l'« Image / Icône » de la consultation au-dessus du titre (`bkTypeIcon`, image embarquée seulement,
+  masquée en mode intégré) et refuse un téléphone qui n'en est pas un (`bkPhoneOk`, 9 à 15 chiffres ; jamais pour un RDV posé par l'équipe).
+  Aperçu du lien collé dans un message : balises `og:*` FIXES (les robots ne lancent pas le JavaScript, donc les mêmes pour toutes les
+  consultations), image `media/booking/apercu-rdv.jpg`, icône d'onglet `media/booking/icone-rdv.png`. Non traité : un aperçu propre à
+  chaque consultation (il faudrait une page rendue côté serveur).
+
 - **Aide Team — mode « 📊 Analyse » et dictée (04/12/2026, demande de Vincent validée par Adrien)** : la bulle « ? » (`aide-widget.js`)
   garde l'aide technique pour tous (`api/aide-ask.js`, fiches pratiques, inchangée) ; les ADMINS ont en plus la bascule « 🔧 Technique /
   📊 Analyse » (une conversation par mode). Le mode Analyse appelle `api/ai-ask.js` (`mode: 'analyse'`, tâche `ask_analyse`, Opus, 8 tours,
