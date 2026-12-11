@@ -87,7 +87,7 @@ const DEFAULT_TASKS = {
   ask_alteore:      { model: OPUS,  effort: 'medium', maxTokens: 4000 },
   // Mode « 📊 Analyse » de la bulle Aide Team (api/ai-ask.js, 04/12/2026) :
   // questions de fond sur le contenu des closings, du setting et du coaching.
-  ask_analyse:      { model: OPUS,  effort: 'medium', maxTokens: 6000 },
+  ask_analyse:      { model: OPUS,  effort: 'medium', maxTokens: 16000 },   // 11/12/2026 : 6 000 coupait les longs livrables (tableau QPSRD)
   watchdog:         { model: OPUS,  effort: 'medium', maxTokens: 6000 },
   attribution:      { model: OPUS,  effort: 'medium', maxTokens: 6000 },
   training:         { model: OPUS,  effort: 'low',    maxTokens: 1500 },

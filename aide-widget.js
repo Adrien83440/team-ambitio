@@ -113,8 +113,21 @@
       return t;
     }
     function close() { if (list) { out.push('</' + list + '>'); list = null; } }
+    var table = null;
+    function closeTable() { if (table) { out.push(table.join('') + '</tbody></table></div>'); table = null; } }
     lines.forEach(function (l) {
       var m;
+      /* Tableau Markdown simple (mode Analyse, 11/12/2026) : lignes « | a | b | »,
+         la ligne de séparation « |---| » est ignorée, la 1re ligne = en-tête. */
+      if (/^\s*\|.*\|\s*$/.test(l)) {
+        close();
+        var cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); });
+        if (cells.every(function (c) { return /^:?-{2,}:?$/.test(c); })) return;
+        if (!table) { table = ['<div class="aidw-tw"><table class="aidw-t"><thead><tr>' + cells.map(function (c) { return '<th>' + inl(c) + '</th>'; }).join('') + '</tr></thead><tbody>']; return; }
+        table.push('<tr>' + cells.map(function (c) { return '<td>' + inl(c) + '</td>'; }).join('') + '</tr>');
+        return;
+      }
+      closeTable();
       if ((m = l.match(/^\s*(\d+)[.)]\s+(.*)$/))) { if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push('<li>' + inl(m[2]) + '</li>'); return; }
       if ((m = l.match(/^\s*[-•*]\s+(.*)$/))) { if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push('<li>' + inl(m[1]) + '</li>'); return; }
       close();
@@ -122,7 +135,7 @@
       if ((m = l.match(/^#{1,4}\s+(.*)$/))) { out.push('<div class="hd">' + inl(m[1]) + '</div>'); return; }
       out.push('<p>' + inl(l) + '</p>');
     });
-    close();
+    close(); closeTable();
     return out.join('');
   }
 
@@ -210,6 +223,7 @@
       '.aidw-seg button{flex:1;height:30px;border-radius:9px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:rgba(230,235,247,.7);font:700 12px Figtree,system-ui,sans-serif;cursor:pointer}' +
       '.aidw-seg button.on{background:linear-gradient(135deg,rgba(16,185,129,.3),rgba(14,165,233,.26));border-color:rgba(14,165,233,.45);color:#fff}' +
       '.aidw.analyse [data-aw="img"]{display:none}.aidw.analyse .aidw-m{max-width:96%}' +
+      '.aidw-tw{overflow-x:auto;margin:6px 0}.aidw-t{border-collapse:collapse;font-size:12px;min-width:100%}.aidw-t th,.aidw-t td{border:1px solid rgba(127,127,127,.3);padding:4px 6px;text-align:left;vertical-align:top}.aidw-t th{font-weight:600;background:rgba(127,127,127,.08)}' +
       '.aidw-m a.nm{word-break:normal;font-weight:700}' +
       '.aidw-ib.mic.rec{background:#dc2626;border-color:#dc2626;color:#fff;animation:aidwDot 1s infinite}' +
       '.aidw-tools{margin-top:8px;font-size:10.5px;color:rgba(230,235,247,.42)}' +
@@ -436,7 +450,13 @@
       client: { page: pageName(), title: document.title || '', tz: tz(), mobile: window.innerWidth < 700 },
     };
     if (img) body.image = { mediaType: img.mediaType, data: img.data };
+    /* 11/12/2026 : un admin qui pose une question de DONNÉES en mode Technique
+       (appels, RDV, LQS, chiffres…) — le serveur répond statut « donnees » —
+       est basculé sur le mode 📊 Analyse, qui y a accès, avec la même question
+       (avant : « je n'ai pas accès », retour de Vincent). */
+    var versAnalyse = null;
     post(body).then(function (j) {
+      if (j.statut === 'donnees' && role() === 'admin' && !img && q) versAnalyse = q;
       C.convId = j.convId || C.convId;
       C.history.push({ role: 'assistant', text: j.answer, meta: { fiches: j.fiches || [], montreMoi: j.montreMoi || null, statut: j.statut, index: j.index, convId: j.convId } });
       if (el.rem) { el.rem.setAttribute('data-tech', (j.remaining !== null && j.remaining !== undefined && j.remaining <= 10) ? j.remaining + ' question(s) restante(s) aujourd\'hui' : ''); showRem(); }
@@ -447,13 +467,14 @@
       C.history.forEach(function (m) { if (m.img) { m.hadImg = true; delete m.img; } });
       busy = false; el.send.disabled = false;
       saveChat(); render(); el.input.focus();
+      if (versAnalyse) { setMode('analyse'); sendAnalyse(versAnalyse); }
     });
   }
 
   /* ═══ Envoi — mode Analyse (admins) ═══ */
   var OUTILS = { closings_dossiers: 'closings', closing_transcript_search: 'transcriptions', closing_transcript: 'transcription', setting_calls: 'appels de setting',
     objections_detail: 'objections', objections_top: 'objections', coaching_dossiers: 'coaching', bookings_stats: 'chiffres de vente', leads_stats: 'leads',
-    calls_stats: 'appels', clients_risk: 'clients', unpaid_summary: 'impayés', search_leads: 'fiches', get_lead: 'fiche', today_agenda: 'agenda' };
+    calls_stats: 'appels', qualite_leads: 'qualité des leads (LQS / MQS)', clients_risk: 'clients', unpaid_summary: 'impayés', search_leads: 'fiches', get_lead: 'fiche', today_agenda: 'agenda' };
   function nomsOutils(list) {
     var vu = {}, out = [];
     (list || []).forEach(function (n) { var l = OUTILS[n]; if (l && !vu[l]) { vu[l] = 1; out.push(l); } });

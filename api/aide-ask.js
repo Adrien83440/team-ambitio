@@ -60,7 +60,7 @@ const RULES = [
   'CHAMPS STRUCTURÉS :',
   '- « fiches » : les identifiants [entre crochets] des fiches réellement utilisées (0 à 3).',
   '- « montreMoi » : l\'identifiant d\'UNE fiche utilisée qui a un « Guidage Montre-moi » et qui correspond exactement à la demande, sinon chaîne vide.',
-  '- « statut » : repondu | partiel | sans_fiche | reserve_admin | hors_perimetre.',
+  '- « statut » : repondu | partiel | sans_fiche | reserve_admin | hors_perimetre | donnees (« donnees » : seulement pour un ADMIN, voir le profil).',
 ].join('\n');
 
 const SCHEMA = {
@@ -71,7 +71,7 @@ const SCHEMA = {
     reponse: { type: 'string' },
     fiches: { type: 'array', items: { type: 'string' } },
     montreMoi: { type: 'string' },
-    statut: { type: 'string', enum: ['repondu', 'partiel', 'sans_fiche', 'reserve_admin', 'hors_perimetre'] },
+    statut: { type: 'string', enum: ['repondu', 'partiel', 'sans_fiche', 'reserve_admin', 'hors_perimetre', 'donnees'] },
   },
 };
 
@@ -208,7 +208,13 @@ module.exports = async function (req, res) {
     const rules = RULES.replace('{{CONTACT}}', cfg.contact || 'Vincent ou Adrien');
     const kb = rules + '\n\n' + A.knowledgeText(fiches, cfg);
     const today = new Date().toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const sys = 'Nous sommes le ' + today + '. Contact pour ce qui te dépasse : ' + (cfg.contact || 'Vincent ou Adrien') + '.\n\n' + A.profileText(P, client);
+    /* 11/12/2026 (retour de Vincent) : un admin a aussi le mode 📊 Analyse
+       (api/ai-ask.js), qui lit les données. Une question de données posée ici
+       n'est plus refusée : statut « donnees », et la bulle la relance d'elle-même
+       en mode Analyse (aide-widget.js). */
+    const admin_ = auth.role === 'admin';
+    const sysAdmin = admin_ ? '\n\nCETTE PERSONNE EST ADMIN : elle a aussi le mode « 📊 Analyse », qui a accès aux données (appels et leurs transcriptions, RDV, closings, fiches leads, LQS / MQS, chiffres, objections, coaching). Si sa question demande des données, des chiffres, le contenu d\'appels ou de RDV, ou une analyse de vente, ne la refuse pas : réponds seulement « Je passe ta question au mode 📊 Analyse, qui a accès aux données… » avec le statut « donnees ». Une question sur l\'utilisation de l\'outil reste en mode technique.' : '';
+    const sys = 'Nous sommes le ' + today + '. Contact pour ce qui te dépasse : ' + (cfg.contact || 'Vincent ou Adrien') + '.\n\n' + A.profileText(P, client) + sysAdmin;
 
     const messages = [];
     (Array.isArray(body.history) ? body.history : []).slice(-8).forEach(function (m) {
@@ -233,7 +239,8 @@ module.exports = async function (req, res) {
 
     const out = r.json || {};
     const answer = String(out.reponse || '').trim() || 'Je n\'ai pas réussi à formuler une réponse. Peux-tu reformuler ta question ?';
-    const statut = ['repondu', 'partiel', 'sans_fiche', 'reserve_admin', 'hors_perimetre'].indexOf(out.statut) >= 0 ? out.statut : 'repondu';
+    let statut = ['repondu', 'partiel', 'sans_fiche', 'reserve_admin', 'hors_perimetre', 'donnees'].indexOf(out.statut) >= 0 ? out.statut : 'repondu';
+    if (statut === 'donnees' && !admin_) statut = 'hors_perimetre';
     const used = (Array.isArray(out.fiches) ? out.fiches : []).filter(function (id) { return byId[id]; }).slice(0, 3);
     let mm = null;
     if (out.montreMoi && byId[out.montreMoi] && (byId[out.montreMoi].guide || []).length) {

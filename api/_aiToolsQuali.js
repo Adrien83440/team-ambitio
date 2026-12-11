@@ -12,7 +12,13 @@
 //   • closing_transcript         — la transcription d'UN closing ;
 //   • setting_calls              — appels de setting analysés par l'IA ;
 //   • objections_detail          — objections avec citation et réponse ;
-//   • coaching_dossiers          — comptes rendus des séances de coaching.
+//   • coaching_dossiers          — comptes rendus des séances de coaching ;
+//   • qualite_leads              — LQS (note 1-5 de chaque lead) et MQS (note
+//                                   1-5 d'une source pub) : le calcul de
+//                                   l'onglet « ⭐ Qualité leads » (lqs-core.js),
+//                                   ajouté le 11/12/2026 (Vincent : « l'IA dit
+//                                   ne pas avoir les LQS »). La note LQS figure
+//                                   aussi dans chaque dossier de closing.
 // Complète api/_aiTools.js (les CHIFFRES, référentiel commun) : ces outils ne
 // renvoient AUCUN chiffre d'écran — seulement des dossiers à lire, avec le
 // nombre de dossiers lus et ce qui manque (`couverture`), pour que
@@ -106,6 +112,23 @@ function questionnaire(lead, complet) {
   return out.length ? out : null;
 }
 
+/* Barème LQS (_config/lqs_grid, édité dans l'onglet Qualité leads) — lu une
+   fois par appel d'outil, même normalisation que l'onglet. */
+async function grilleLqs() {
+  let raw = null;
+  try { const s = await db.collection('_config').doc('lqs_grid').get(); raw = s.exists ? s.data() : null; } catch (e) { raw = null; }
+  return Lqs.normalizeGrid(raw);
+}
+/* Note LQS d'une fiche : même règle que l'onglet et l'envoi à Meta
+   (scoreAnswers(extractAnswers(lead), barème)). null = aucune réponse notée. */
+function lqsDe(lead, grid) {
+  if (!lead || !grid) return null;
+  try {
+    const sc = Lqs.scoreAnswers(Lqs.extractAnswers(lead), grid);
+    return sc.note == null ? null : sc.note;
+  } catch (e) { return null; }
+}
+
 function dossierClosing(b, lead, ctx, complet) {
   const rp = b.replay || {};
   const a = rp.analysis || null;
@@ -124,6 +147,8 @@ function dossierClosing(b, lead, ctx, complet) {
   if (lead) {
     if (lead.secteur) o.secteur = cap(lead.secteur, 120);
     if (lead.defi) o.defi = cap(lead.defi, complet ? 500 : 120);
+    const n = lqsDe(lead, ctx.grilleLqs);
+    if (n != null) o.lqs = n;
     const q = questionnaire(lead, complet);
     if (q) o.questionnaire = q;
   }
@@ -175,7 +200,7 @@ async function closingsDeLaPeriode(r, ctx) {
 const TOOLS = [
   {
     name: 'closings_dossiers',
-    description: 'DOSSIERS des RDV de vente (closings) d\'une période dont l\'issue est saisie (Close, Non close, Offre en attente, Disqualifié) : pour chaque RDV — prospect, closer, canal, issue, offre vendue (« Elite », « BP 12 » = Business Phénix…), note du closer, frein principal, secteur, défi, réponses au questionnaire (CA mensuel, équipe, objectif…), et l\'ANALYSE IA de l\'appel quand il a été enregistré (douleurs, motivations, freins du prospect dans ses mots, objections avec citation, verdict). ' +
+    description: 'DOSSIERS des RDV de vente (closings) d\'une période dont l\'issue est saisie (Close, Non close, Offre en attente, Disqualifié) : pour chaque RDV — prospect, closer, canal, issue, offre vendue (« Elite », « BP 12 » = Business Phénix…), note du closer, frein principal, secteur, défi, réponses au questionnaire (CA mensuel, équipe, objectif…), la note LQS du lead (`lqs`, 1 à 5), et l\'ANALYSE IA de l\'appel quand il a été enregistré (douleurs, motivations, freins du prospect dans ses mots, objections avec citation, verdict). ' +
       'Pour toute question sur le PROFIL des prospects, ce qu\'ils disent, la frontière entre les offres, pourquoi on gagne ou on perd. Filtres : `issue`, `offre` (texte contenu dans l\'offre vendue), `mots` (garde les dossiers dont le texte contient l\'un des mots, sans accents), `detail` (« court » par défaut : vue d\'ensemble d\'une période ; « complet » : citations des objections, réponses du closer, points forts — à réserver à moins de 15 dossiers, après un filtre). ' +
       '`couverture` dit combien de dossiers ont une analyse IA, une transcription, un questionnaire : annonce TOUJOURS ces nombres. Ce ne sont pas les chiffres des écrans (pour les Closes, le Contracté, le taux de close : bookings_stats).',
     input_schema: {
@@ -184,6 +209,7 @@ const TOOLS = [
         issue: { type: 'string', enum: ['close', 'non_close', 'offre', 'disqualifie', 'tous'] },
         offre: { type: 'string', description: 'Texte contenu dans l\'offre vendue, ex. « Elite » ou « BP »' },
         mots: { type: 'array', items: { type: 'string' }, description: 'Garde les dossiers contenant l\'un de ces mots' },
+        closer: { type: 'string', description: 'Prénom du closer (ex. « Anthony ») : garde ses RDV seulement' },
         detail: { type: 'string', enum: ['court', 'complet'] },
       }),
     },
@@ -196,18 +222,21 @@ const TOOLS = [
       if (i.offre) { const of = plat(i.offre); rdv = rdv.filter(function (b) { return plat(b.closeData && b.closeData.offre).indexOf(of) >= 0; }); }
       const ids = {};
       rdv.forEach(function (b) { if (b.leadId) ids[b.leadId] = 1; });
-      const leads = await lireLeads(ids);
+      const [leads, grille] = await Promise.all([lireLeads(ids), grilleLqs()]);
+      ctx.grilleLqs = grille;
       const mots = motsDe(i.mots);
       if (mots.length) rdv = rdv.filter(function (b) { return contient(texteDossier(b, leads[b.leadId]), mots); });
+      if (i.closer) { const cl = plat(i.closer); rdv = rdv.filter(function (b) { return plat(ctx.nomDe(SC.closerDuRdv(b, ctx.resoudre))).indexOf(cl) === 0; }); }
       rdv.sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : -1; });
       const complet = i.detail === 'complet';
-      const couv = { dossiers: rdv.length, avecAnalyseIA: 0, avecTranscription: 0, avecNoteDuCloser: 0, avecQuestionnaire: 0, parIssue: {}, parOffreVendue: {} };
+      const couv = { dossiers: rdv.length, avecAnalyseIA: 0, avecTranscription: 0, avecNoteDuCloser: 0, avecQuestionnaire: 0, avecLqs: 0, parIssue: {}, parOffreVendue: {} };
       const items = rdv.map(function (b) {
         const d = dossierClosing(b, leads[b.leadId] || null, ctx, complet);
         if (d.analyseIA) couv.avecAnalyseIA++;
         if (d.transcriptionDisponible) couv.avecTranscription++;
         if (d.noteDuCloser) couv.avecNoteDuCloser++;
         if (d.questionnaire) couv.avecQuestionnaire++;
+        if (d.lqs != null) couv.avecLqs++;
         couv.parIssue[d.issue] = (couv.parIssue[d.issue] || 0) + 1;
         if (d.offreVendue) couv.parOffreVendue[d.offreVendue] = (couv.parOffreVendue[d.offreVendue] || 0) + 1;
         return d;
@@ -215,7 +244,7 @@ const TOOLS = [
       const B = auBudget(items);
       const out = { periode: r.label, rdvAIssueSaisieSurLaPeriode: total, couverture: couv, dossiers: B.liste };
       if (B.coupe) out.listeTronquee = B.coupe + ' dossier(s) les plus anciens non renvoyés (trop de texte) : réduire la période ou filtrer. La couverture compte tout.';
-      out.aSavoir = 'Dossiers = RDV de vente à issue saisie, à la date du RDV. « montantDeclare » est saisi par le closer : ce n\'est ni du Contracté ni du Collecté. L\'analyse IA n\'existe que pour les appels enregistrés et analysés (depuis octobre 2026).';
+      out.aSavoir = 'Dossiers = RDV de vente à issue saisie, à la date du RDV. « lqs » = Lead Quality Score du lead (1 à 5, calculé sur ses réponses au quiz / formulaire, barème de l\'onglet Qualité leads) ; absent si le lead n\'a pas de réponse notée. « analyseIA.note » est la note de l\'APPEL (/100), ce n\'est pas le LQS. « montantDeclare » est saisi par le closer : ce n\'est ni du Contracté ni du Collecté. L\'analyse IA n\'existe que pour les appels enregistrés et analysés (depuis octobre 2026).';
       if (ctx.avert.length) out.avertissements = ctx.avert;
       return out;
     },
@@ -438,6 +467,96 @@ const TOOLS = [
       const out = { couverture: { fichesClients: total, clientsRetenus: avecCR, parProgramme: parProg }, clients: B.liste };
       if (B.coupe) out.listeTronquee = B.coupe + ' client(s) non renvoyés (trop de texte) : filtrer par programme, par mot ou réduire seancesParClient.';
       out.aSavoir = 'Seuls les clients ayant au moins un compte rendu écrit sont renvoyés. Le programme est celui de la fiche coaching.';
+      return out;
+    },
+  },
+  {
+    name: 'qualite_leads',
+    description: 'QUALITÉ DES LEADS ET DU MARKETING — le calcul de l\'onglet « ⭐ Qualité leads » du Stats funnel. ' +
+      'LQS (Lead Quality Score) = note de 1 à 5 de CHAQUE lead, calculée uniquement sur ses réponses au quiz / formulaire avec le barème de l\'onglet (« LQS 4-5 » = bons leads). ' +
+      'MQS (Marketing Quality Score) = note de 1 à 5 d\'une SOURCE (campagne, adset, créa, canal) = 60 % LQS moyen de ses leads + 40 % ce qu\'ils rapportent (contracté par lead rapporté à la moyenne), calculée dès 5 leads notés. ' +
+      'Vues : `synthese` (défaut) — leads entrés sur la période, LQS moyen, répartition des notes, résultats par note (RDV, présents, closes, contracté), tableau par closer (RDV datés dans la période : LQS moyen et part de LQS 4-5) et les premières sources avec leur MQS ; ' +
+      '`rdv` — les RDV datés dans la période avec la note LQS du lead, du plus récent au plus ancien (avec `closer` pour « les LQS des derniers RDV d\'Anthony » ; `detailNote` donne les points de chaque réponse) ; ' +
+      '`sources` — MQS par source selon `axe` (campaign par défaut, adset, creative, channel). Période par défaut : les 30 derniers jours. ' +
+      'Ne pas confondre avec la note IA d\'un appel (/100, closings_dossiers) ni avec la note donnée par l\'équipe après l\'appel.',
+    input_schema: {
+      type: 'object', additionalProperties: false,
+      properties: Object.assign({}, {
+        from: { type: 'string', description: 'Début AAAA-MM-JJ, heure de Paris (défaut : il y a 29 jours)' },
+        to: { type: 'string', description: 'Fin incluse AAAA-MM-JJ, heure de Paris (défaut : aujourd\'hui)' },
+      }, {
+        vue: { type: 'string', enum: ['synthese', 'rdv', 'sources'] },
+        closer: { type: 'string', description: 'Prénom du closer (vue rdv)' },
+        axe: { type: 'string', enum: ['campaign', 'adset', 'creative', 'channel'] },
+        detailNote: { type: 'boolean', description: 'Vue rdv : détail des points par réponse' },
+      }),
+    },
+    run: async function (i) {
+      const r = T.range(i);
+      const ctx = await T.contexte();
+      const P = { mode: 'custom', start: r.start, end: r.end };
+      const D = await Lqs.loadAll(db, { P: P, typeMap: ctx.typeMap, closerRange: { start: r.start, end: r.end } });
+      const grid = Lqs.normalizeGrid(D.gridRaw);
+      const M = Lqs.buildModel(D, { P: P, grid: grid, gridStamp: Date.now(), teamMembers: ctx.team, typeMap: ctx.typeMap,
+        closerRange: { start: r.start, end: r.end } });
+      const rd = function (n, k) { if (n == null || !isFinite(n)) return null; const f = Math.pow(10, k || 0); return Math.round(n * f) / f; };
+      function agg(a) {
+        return { leads: a.leads, leadsNotes: a.noted, lqsMoyen: rd(a.avgNote, 2), partLqs45Pct: rd(a.pct45, 1),
+          repartition: { lqs1: a.dist[1], lqs2: a.dist[2], lqs3: a.dist[3], lqs4: a.dist[4], lqs5: a.dist[5], sansNote: a.dist[0] },
+          leadsAvecRdv: a.leadsAvecRdv, leadsPresents: a.leadsPresents, closes: a.closes, contracte: rd(a.con), collecte: rd(a.cash) };
+      }
+      function source(x) {
+        return { source: x.label, horsPub: !!x.outOfAds, leads: x.agg.leads, leadsNotes: x.agg.noted, lqsMoyen: rd(x.agg.avgNote, 2),
+          partLqs45Pct: rd(x.agg.pct45, 1), mqs: x.m ? x.m.mqs : null, depense: x.hasSpend ? rd(x.spend) : null,
+          cpl: rd(x.cpl), coutParLeadLqs45: rd(x.cpl45), closes: x.agg.closes, contracte: rd(x.agg.con) };
+      }
+      const vue = i.vue || 'synthese';
+      const out = { periode: r.label, vue: vue };
+      const avert = (D.lectures || []).concat(M.erreursLecture || []).concat(ctx.avert || []);
+      if (vue === 'rdv') {
+        const cl = i.closer ? plat(i.closer) : '';
+        let liste = (M.rdvRows || []).slice();
+        if (cl) liste = liste.filter(function (x) { return plat(ctx.nomDe(x.closer)).indexOf(cl) === 0; });
+        liste.sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : -1; });
+        let notes = 0, somme = 0, n45 = 0;
+        const items = liste.map(function (x) {
+          const lr = x.leadRow || {};
+          if (x.note != null) { notes++; somme += x.note; if (x.note >= 4) n45++; }
+          const o = { date: x.date, prospect: prospectDe(x.b) || null, leadId: lr.id || null, closer: ctx.nomDe(x.closer),
+            etat: x.etat || null, issue: x.detailRdv || null, lqs: x.note != null ? x.note : null };
+          if (lr.pts != null) o.points = lr.pts;
+          if (lr.ko) o.reponseEliminatoire = true;
+          if (i.detailNote && Array.isArray(lr.detail)) {
+            o.reponses = lr.detail.slice(0, 20).map(function (d) { return cap(d.ql, 70) + ' → ' + cap(d.al, 90) + ' (' + d.pts + ' pt' + (d.ko ? ', éliminatoire' : '') + ')'; });
+          }
+          return o;
+        });
+        const B = auBudget(items);
+        out.couverture = { rdvDatesDansLaPeriode: liste.length, rdvAvecLeadNote: notes, lqsMoyen: notes ? rd(somme / notes, 2) : null, partLqs45Pct: notes ? rd(n45 / notes * 100, 1) : null };
+        out.rdv = B.liste;
+        if (B.coupe) out.listeTronquee = B.coupe + ' RDV plus anciens non renvoyés : réduire la période.';
+      } else if (vue === 'sources') {
+        const ax = Lqs.byAxis(M.rows, i.axe || 'campaign', M.adsByAd);
+        out.axe = i.axe || 'campaign';
+        out.total = agg(ax.total);
+        out.depenseTotale = rd(ax.spend);
+        out.sources = auBudget(ax.rows.slice(0, 40).map(source)).liste;
+      } else {
+        const bn = Lqs.byNote(M.rows, M.periodPays, M.periodSigned);
+        out.leadsEntres = agg(bn.total);
+        out.parNote = {};
+        ['1', '2', '3', '4', '5'].forEach(function (k) { const a = bn.byNote[k] || bn.byNote[Number(k)]; if (a && a.leads) out.parNote['lqs' + k] = agg(a); });
+        out.closers = Lqs.closerBoard(M.rdvRows || [], M.memberName).map(function (a) {
+          return { closer: a.nonAttribue ? 'Non attribué' : ctx.nomDe(a.slug), rdv: a.rdv, rdvAvecLeadNote: a.noted, lqsMoyen: rd(a.avgNote, 2), partLqs45Pct: rd(a.pct45, 1),
+            presents: a.presents, closes: a.closes, contracte: rd(a.con) };
+        });
+        const ax = Lqs.byAxis(M.rows, 'campaign', M.adsByAd);
+        out.campagnes = ax.rows.slice(0, 8).map(source);
+      }
+      out.aSavoir = 'LQS : note du LEAD sur ses réponses (barème de l\'onglet Qualité leads, modifiable : changer le barème recalcule tout l\'historique). ' +
+        'Leads entrés = leads arrivés (ou réinscrits) dans la période, à leur date réelle d\'entrée. Vue rdv et tableau closers : RDV DATÉS dans la période, avec la note du lead. ' +
+        'MQS : null sous 5 leads notés. Mêmes chiffres que l\'onglet « ⭐ Qualité leads » pour la même période.';
+      if (avert.length) out.avertissements = avert.slice(0, 8);
       return out;
     },
   },
