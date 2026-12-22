@@ -114,6 +114,13 @@ test('inconnu, EI ou contradictoire : aucune finance', async function () {
   assert.equal(appelsGc.length, 0);
   assert.equal((await appel({ action: 'facture_pdf', emails: EL.emails, id: 'i1' })).code, 404);
 });
+test('même client GoCardless sur deux fiches, sans paiement : douteux', async function () {
+  depart(); BASE.payments = {}; BASE.signature_requests = {};
+  BASE.invoice_clients = { f1: { gcCustomerId: 'CU1', email: 'eleve@exemple.com' }, f2: { gocardlessCustomerId: 'CU1', email: 'autre@exemple.com' } };
+  assert.equal((await appel(EL)).corps.etat, 'douteux'); assert.equal(appelsGc.length, 0);
+  delete BASE.invoice_clients.f2;
+  assert.equal((await appel(EL)).corps.etat, 'relie_email');
+});
 test('prélèvement dont la facture est sur une autre fiche : douteux', async function () {
   depart(); BASE.payments.p1.paymentsHistory = [{ gcPaymentId: 'PMX' }];
   BASE.invoices.ix = { clientId: 'f2', gcPaymentId: 'PMX', status: 'paid', number: 'F2026-00050' };
@@ -151,8 +158,13 @@ test('rejet rattrapé par un ponctuel : disparaît ; par la mensualité suivante
   assert.deepEqual(vue(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('b', '2026-01-20', 'paid_out')]), [], [], '2026-12-22')), [['2026-01-20', 1200, 'paye']]);
   assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('b', '2026-02-01', 'paid_out', { links: { subscription: 'SB1' } })]), [], [], '2026-12-22').length, 2);
   assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('b', '2026-01-20', 'paid_out', { amount_refunded: 120000 })]), [], [], '2026-12-22')[0].statut, 'non_abouti');
-  /* Un seul rattrapage ne couvre qu'un seul rejet. */
-  assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('a2', '2026-01-05', 'failed'), pm('b', '2026-01-20', 'paid_out')]), [], [], '2026-12-22').length, 2);
+  /* Un seul rattrapage ne couvre qu'une seule mensualité. */
+  const sb = { links: { subscription: 'SB1' } };
+  assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed', sb), pm('a2', '2026-02-01', 'failed', sb), pm('b', '2026-02-20', 'paid_out')]), [], [], '2026-12-22').length, 2);
+  /* Relance elle-même rejetée : due une fois, pas deux. */
+  assert.deepEqual(vue(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed', sb), pm('r1', '2026-01-10', 'failed'), pm('r2', '2026-01-20', 'paid_out')]), [], [], '2026-12-22')), [['2026-01-20', 1200, 'paye']]);
+  assert.deepEqual(vue(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed', sb), pm('r1', '2026-01-10', 'failed')]), [], [], '2026-12-22')), [['2026-01-10', 1200, 'non_abouti']]);
+  assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('b', '2026-01-01', 'failed')]), [], [], '2026-12-22').length, 1);
 });
 test('rejet réglé autrement : la facture impayée marquée payée fait foi', function () {
   const f = [{ id: 'i', gcPaymentId: 'a', status: 'paid', number: 'F1', _rejetGc: { etat: 'actif' } }];

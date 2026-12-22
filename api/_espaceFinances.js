@@ -20,7 +20,7 @@ const Echeancier = require('../echeancier-core.js');
 
 const EMISES = ['validated', 'sent', 'paid'];
 const JOURS_PREPARATION = 45;
-const DELAI_GC_MS = 5000;
+const DELAI_GC_MS = 4000; /* pour TOUTES les lectures GoCardless d'une réponse */
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox'
   ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
 
@@ -49,16 +49,16 @@ function emise(i) { return i._archived !== true && EMISES.indexOf(i.status) >= 0
 
 /* Un rejet relancé par un prélèvement PONCTUEL du même montant n'est plus dû :
    le garder compterait la somme deux fois. Même idée que findRattrapage de
-   api/invoice-rejets.js, étendue aux relances pas encore encaissées. */
+   api/invoice-rejets.js, étendue aux relances en cours ou rejetées à leur tour
+   (la dette est alors portée par la dernière). `paiements` : triés par date. */
 function sansRattrapes(paiements) {
   const pris = {};
-  return paiements.filter(function (p) {
+  return paiements.filter(function (p, rang) {
     if (STATUTS[p.status] !== 'non_abouti') return true;
-    const relance = paiements.find(function (o) {
+    const relance = paiements.find(function (o, n) {
       const l = o.links || {};
-      const vivant = STATUTS[o.status] && STATUTS[o.status] !== 'non_abouti' && !(o.amount_refunded >= o.amount);
-      return o.id !== p.id && vivant && !l.subscription && !l.instalment_schedule && !pris[o.id]
-        && o.amount === p.amount && (o.charge_date || '') >= (p.charge_date || '');
+      return n > rang && STATUTS[o.status] && !(o.amount_refunded >= o.amount)
+        && !l.subscription && !l.instalment_schedule && !pris[o.id] && o.amount === p.amount;
     });
     if (relance) pris[relance.id] = true;
     return !relance;
@@ -130,6 +130,8 @@ function contratsPourEleve(contrats) {
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
 }
 
+function customersFiche(f) { return uniq([f.gcCustomerId, f.gocardlessCustomerId]); }
+
 /* ── Lectures ──────────────────────────────────────────────────────────── */
 
 function docs(q) { return q.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); }); }
@@ -178,11 +180,18 @@ async function dossierDe(emails) {
   f[0].concat(f[1]).forEach(function (i) { vues[i.id] = i; });
   tables.factures = Object.keys(vues).map(function (id) { return vues[id]; });
   const fin = rapprocher(emails, indexer(tables));
+  /* La règle contrôle les clients GoCardless venus des PAIEMENTS ; ici, ceux que
+     seule la fiche de facturation porte (saisie libre dans la facturation). */
+  fin.customers = uniq(fin.customers.concat([].concat.apply([], fin.fiches.map(customersFiche))));
+  const etranger = tables.fiches.some(function (f) { return fin.fiches.indexOf(f) < 0 && customersFiche(f).some(du); })
+    || tables.paiements.some(function (p) { return fin.paiements.indexOf(p) < 0 && du(p.gcCustomerId); });
+  function du(c) { return !!c && fin.customers.indexOf(c) >= 0; }
+  if (etranger && fin.etat !== 'ei') { fin.etat = 'douteux'; fin.raisons.push('client_gocardless_partage'); }
   fin.ouvert = fin.etat === 'relie' || fin.etat === 'relie_email';
   return fin;
 }
 
-async function gcListe(ressource, customer) {
+async function gcListe(ressource, customer, signal) {
   const jeton = process.env.GOCARDLESS_ACCESS_TOKEN;
   if (!jeton) throw new Error('GOCARDLESS_ACCESS_TOKEN absent');
   const out = [];
@@ -190,7 +199,7 @@ async function gcListe(ressource, customer) {
   do {
     const r = await fetch(GC_BASE + '/' + ressource + '?limit=500&customer=' + encodeURIComponent(customer) + (apres ? '&after=' + encodeURIComponent(apres) : ''), {
       headers: { Authorization: 'Bearer ' + jeton, 'GoCardless-Version': '2015-07-06', Accept: 'application/json' },
-      signal: AbortSignal.timeout(DELAI_GC_MS),
+      signal: signal,
     });
     if (!r.ok) throw new Error('GoCardless ' + r.status);
     const j = await r.json();
@@ -202,8 +211,9 @@ async function gcListe(ressource, customer) {
 
 async function lireGoCardless(customers) {
   const gc = { payments: [], subscriptions: [], instalment_schedules: [] };
+  const signal = AbortSignal.timeout(DELAI_GC_MS);
   await Promise.all([].concat.apply([], customers.map(function (c) {
-    return Object.keys(gc).map(async function (res) { gc[res].push.apply(gc[res], await gcListe(res, c)); });
+    return Object.keys(gc).map(async function (res) { gc[res].push.apply(gc[res], await gcListe(res, c, signal)); });
   })));
   return gc;
 }
@@ -223,10 +233,9 @@ async function finances(emails) {
   out.autresAdresses = uniq(r.fiches.map(function (f) { return norm(f.email); })
     .concat(r.paiements.map(function (p) { return norm(p.leadEmail); })))
     .filter(function (e) { return emails.indexOf(e) < 0; });
-  const customers = uniq(r.customers.concat([].concat.apply([], r.fiches.map(function (f) { return [f.gcCustomerId, f.gocardlessCustomerId]; }))));
   try {
     const auj = jourParis(new Date());
-    out.prelevements = prelevementsPourEleve(await lireGoCardless(customers), r.factures, r.paiements, auj);
+    out.prelevements = prelevementsPourEleve(await lireGoCardless(r.customers), r.factures, r.paiements, auj);
   } catch (e) {
     console.warn('[academy-espace] GoCardless illisible :', e && e.message);
     out.echeancierIndisponible = true;
