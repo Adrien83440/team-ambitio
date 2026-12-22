@@ -60,3 +60,13 @@ Un plan par livraison.
 - La règle rattache 200 des 228 factures émises ; 21 portent le nom d'un élève non relié ou douteux.
 - 21 élèves reliés par e-mail ont un paiement encaissé et aucune facture émise (dont 5 avec brouillon).
 - Routes `espace-audit` retirées, clé `ESPACE_AUDIT_KEY` neutralisée (code dans l'historique de la branche).
+
+## Livraison « factures, paiements et contrat » : décisions d'Adrien (22/12/2026, « tes recos »)
+- Montants **TTC** : le montant réellement prélevé (sans TVA pour un client exonéré).
+- Client EI ou cas contradictoire : **la rubrique n'apparaît pas** (remplace la phrase d'explication et le
+  message neutre prévus plus haut). Le contrat signé, lui, reste visible : c'est la signature de l'élève.
+- Prélèvement payé sans facture émise : « Facture en préparation » pendant **45 jours**, puis plus rien.
+- Nouveau parcours d'abord ; l'ancien espace vidéo dans une livraison suivante.
+- Choix de l'agent : un prélèvement non abouti rattrapé par un prélèvement ponctuel n'apparaît plus ; un
+  prélèvement remboursé compte pour son montant net ; pas de relevé de compte ; ni échéancier ni facture
+  si une adresse trouvée dans ces finances appartient à un autre compte Academy.

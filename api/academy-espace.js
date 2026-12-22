@@ -12,6 +12,11 @@
 //   → { ok:true, found:false }              aucune fiche coaching
 //   → { ok:true, found:false, doute:true }  plusieurs fiches : rien n'est servi
 //
+//   POST { action: 'finances', emails }        prélèvements, factures, contrats
+//   POST { action: 'facture_pdf'|'contrat_pdf', emails, id }   → le PDF, ou 404
+//     (api/_espaceFinances.js ; jamais pour un coach : c'est l'Academy qui le
+//     vérifie, elle seule connaît la session)
+//
 // L'Academy envoie l'adresse de la SESSION de l'élève, jamais celle d'une
 // page : cette route fait confiance au pont, pas au navigateur.
 //
@@ -24,6 +29,11 @@
 const { db } = require('./_firebaseAdmin');
 const parseBody = require('./_parseBody');
 const { ficheParContrat } = require('./academy-client-info');
+const { finances, facturePdf, contratPdf } = require('./_espaceFinances');
+
+const ACTIONS = ['seances', 'finances', 'facture_pdf', 'contrat_pdf'];
+/* Vercel refuse une réponse de plus de ~4,5 Mo. */
+const MAX_PDF = 4 * 1024 * 1024;
 
 function lower(e) { return String(e || '').trim().toLowerCase(); }
 function dateOk(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v); }
@@ -77,9 +87,20 @@ module.exports = async (req, res) => {
 
   const body = parseBody(req) || {};
   const emails = Array.from(new Set((Array.isArray(body.emails) ? body.emails : []).map(lower).filter(Boolean))).slice(0, 10);
-  if (body.action !== 'seances' || !emails.length) { res.status(400).json({ ok: false, error: 'donnees_invalides' }); return; }
+  if (ACTIONS.indexOf(body.action) < 0 || !emails.length) { res.status(400).json({ ok: false, error: 'donnees_invalides' }); return; }
 
   try {
+    if (body.action === 'finances') { res.status(200).json(await finances(emails)); return; }
+    if (body.action !== 'seances') {
+      const id = String(body.id || '');
+      const pdf = await (body.action === 'facture_pdf' ? facturePdf : contratPdf)(emails, id);
+      if (!pdf) { res.status(404).json({ ok: false, error: 'introuvable' }); return; }
+      if (pdf.contenu.length > MAX_PDF) { res.status(413).json({ ok: false, error: 'trop_volumineux' }); return; }
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + pdf.nom.replace(/[^A-Za-z0-9_-]/g, '') + '.pdf"');
+      res.status(200).send(pdf.contenu);
+      return;
+    }
     const fiches = await fichesDe(emails);
     if (fiches.length !== 1) {
       if (fiches.length > 1) console.warn('[academy-espace] plusieurs fiches coaching pour un élève');
