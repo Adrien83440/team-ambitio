@@ -49,3 +49,9 @@ Transcriptions, paiement en ligne, modification des données de facturation par 
 ## Ordre
 Contrôle à blanc → Mes séances → Mes factures et paiements → Mon dossier → notes du coach partagées.
 Un plan par livraison.
+
+## Après le contrôle à blanc (22/12/2026)
+- 110 élèves actifs : 15 reliés par contrat, 45 par la seule adresse e-mail, 5 douteux, 1 EI, 44 sans rien.
+- Décision d'Adrien : **les élèves reliés par la seule adresse e-mail voient aussi leurs finances** ;
+  un cas contradictoire reste masqué. Le nom ne relie jamais un élève : il sert seulement à repérer des
+  cas à vérifier par une personne.
