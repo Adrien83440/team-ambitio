@@ -205,5 +205,8 @@ async function ficheParContrat(email) {
   return null;
 }
 
+/* Aussi utilisée par api/academy-espace.js (espace élève). */
+module.exports.ficheParContrat = ficheParContrat;
+
 // Helpers exposés pour les tests (aucun effet en production).
 module.exports.__test = { normEmail, getMonthlyQuota, flattenSessions, countSessionsInMonth, coachingSummary };
