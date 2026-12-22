@@ -55,3 +55,8 @@ Un plan par livraison.
 - Décision d'Adrien : **les élèves reliés par la seule adresse e-mail voient aussi leurs finances** ;
   un cas contradictoire reste masqué. Le nom ne relie jamais un élève : il sert seulement à repérer des
   cas à vérifier par une personne.
+- Second passage, sur les 44 élèves actifs sans rien : 37 n'ont aucun nom correspondant en facturation,
+  39 ont un contrat de 2024 ou 2025. 7 sont à vérifier à la main (même nom qu'une fiche ou un paiement).
+- La règle rattache 200 des 228 factures émises ; 21 portent le nom d'un élève non relié ou douteux.
+- 21 élèves reliés par e-mail ont un paiement encaissé et aucune facture émise (dont 5 avec brouillon).
+- Routes `espace-audit` retirées, clé `ESPACE_AUDIT_KEY` neutralisée (code dans l'historique de la branche).
