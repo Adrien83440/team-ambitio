@@ -1,0 +1,51 @@
+# Espace élève France — conception
+
+Approuvée par Adrien le 22/12/2026 (topo + cinq décisions + « Oui, lance »).
+
+## But
+L'élève retrouve dans l'Academy, avec son compte actuel, ses séances, ses factures, ses prélèvements et
+son contrat. Lecture seule. Team reste la seule source. Lecture de l'agent, à corriger au besoin : éviter
+que les clients réclament ces documents.
+
+## Approches
+1. **Team répond à chaque ouverture de page (retenue)** : une seule vérité ; dépend de la disponibilité de Team.
+2. Copier les données dans l'Academy : plus rapide, mais deux vérités et des écarts sur de l'argent.
+3. Un espace élève dans Team : un second compte pour l'élève.
+
+## Décisions d'Adrien
+- Prélèvements non aboutis affichés, ton neutre et contact.
+- Finances visibles par l'élève et les admins ; jamais les coachs.
+- Contrat signé en PDF, sauf `audience: 'admin'`.
+- Élèves de l'ancien espace vidéo inclus, avec la même page de factures et paiements.
+- Pas de transcriptions.
+
+## Pages
+- **Mes séances** : toutes, avec date, coach, compte rendu, vidéo, devoirs. Le lien vidéo est lu dans Team
+  (`visioUrl`) : aucune séance n'est renvoyée. Ouvre d'abord aux élèves du nouveau parcours.
+- **Mes factures et paiements** : total, payé, reste, prochaine date ; Prévu / En cours / Payé / Non abouti ;
+  factures validées avec PDF ; « facture en préparation » pour un prélèvement payé sans facture validée.
+- **Mon dossier** : identité, société, SIRET, adresse, programme, dates, coach, contrat, « Demander une
+  correction ». Remplace « Mon profil ».
+
+## Règles
+- L'e-mail vient de la session, jamais de la requête. L'Academy transmet aussi `emailsPrecedents`.
+- Rapprochement : contrat signé → paiement (`contractRequestId`, sinon `leadId`) → client GoCardless →
+  fiche de facturation → factures. En cas de doute : aucun montant, message neutre, équipe prévenue.
+- Clients EI : la page dit que leurs factures sortent d'un autre outil.
+- Routes Team : clé du pont, liste fermée de champs, ni coordonnées bancaires ni notes internes, aucune
+  écriture. `api/gocardless-status.js` n'est pas ouvert aux élèves (il écrit).
+- Anciens abonnements : échéances lues en direct chez GoCardless.
+- Chaque PDF : appartenance revérifiée au téléchargement.
+- Un interrupteur par page, éteint par défaut ; deux ou trois élèves d'abord.
+
+## Choix de l'agent (à corriger au besoin)
+- Contact d'un prélèvement non abouti : coaching@adrienemily.com.
+- Un rattachement obtenu par le seul e-mail, sans contrat, est compté à part : la décision de l'afficher
+  se prend après le contrôle à blanc.
+
+## Hors périmètre
+Transcriptions, paiement en ligne, modification des données de facturation par l'élève, copie en base.
+
+## Ordre
+Contrôle à blanc → Mes séances → Mes factures et paiements → Mon dossier → notes du coach partagées.
+Un plan par livraison.
