@@ -125,7 +125,7 @@ async function ouvrirSiPaye(leadId, par) {
     const L = s.data() || {};
     if (!L.accesPaiement || L.accesPaiement.statut !== 'verrouille') return { ok: false, raison: 'pas_verrouille' };
     const paiements = await paiementsDu(leadId, L);
-    if (Core.premierRejet(paiements) || !paiements.some(function (p) { return Core.paiementOk(p); })) return { ok: false, raison: 'pas_paye' };
+    if (Core.premierRejet(paiements) || !Core.clientPaye(paiements)) return { ok: false, raison: 'pas_paye' };
     return await ouvrir({ id: leadId, data: L }, par, false);
   } catch (e) {
     console.warn('[acces-paiement] ouverture', leadId, e && e.message);

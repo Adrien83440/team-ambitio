@@ -5659,7 +5659,7 @@ async function ouvrirSiPaye(leadId, par) {
     const L = s.data() || {};
     if (!L.accesPaiement || L.accesPaiement.statut !== 'verrouille') return { ok: false, raison: 'pas_verrouille' };
     const paiements = await paiementsDu(leadId, L);
-    if (Core.premierRejet(paiements) || !paiements.some(function (p) { return Core.paiementOk(p); })) return { ok: false, raison: 'pas_paye' };
+    if (Core.premierRejet(paiements) || !Core.clientPaye(paiements)) return { ok: false, raison: 'pas_paye' };
     return await ouvrir({ id: leadId, data: L }, par, false);
   } catch (e) {
     console.warn('[acces-paiement] ouverture', leadId, e && e.message);
@@ -5787,6 +5787,17 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
     if (!p || (p.status !== 'active' && p.status !== 'completed')) return false;
     return !prelevementDecale(p, today);
   }
+  /* Un prélèvement déjà ENCAISSÉ, même sur un paiement annulé depuis : le client
+     a payé. Sans cela, un échéancier refait (l'ancien annulé, le nouveau plus
+     tard) faisait passer un client à jour pour un client qui n'a jamais payé. */
+  function dejaEncaisse(paiements) {
+    return (paiements || []).some(function (p) { return !!p && (Number(p.paidCount) > 0 || Number(p.paidAmount) > 0); });
+  }
+  /* LA question « ce client a-t-il payé ? », sur l'ensemble de ses paiements. */
+  function clientPaye(paiements, today) {
+    if (dejaEncaisse(paiements)) return true;
+    return (paiements || []).some(function (p) { return paiementOk(p, today); });
+  }
   function msDe(v) {
     if (!v) return 0;
     if (typeof v === 'number') return v;
@@ -5801,7 +5812,7 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
      premier : on ne referme plus rien. */
   function premierRejet(paiements) {
     var liste = paiements || [];
-    if (liste.some(function (p) { return p && (Number(p.paidCount) > 0 || Number(p.paidAmount) > 0); })) return false;
+    if (dejaEncaisse(liste)) return false;
     var partis = liste.filter(function (p) { return p && (p.gcPaymentId || p.gcSubscriptionId || p.gcInstalmentScheduleId); })
       .sort(function (a, b) { return msDe(b.createdAt) - msDe(a.createdAt); });
     var d = partis[0];
@@ -5810,7 +5821,7 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
   }
   function conditions(contrats, paiements, today) {
     var signe = (contrats || []).some(function (c) { return c && c.status === 'signed'; });
-    var paye = (paiements || []).some(function (p) { return paiementOk(p, today); });
+    var paye = clientPaye(paiements, today);
     var manque = [];
     if (!signe) manque.push('Contrat non signé');
     if (!paye) manque.push('Paiement non déclenché');
@@ -5821,7 +5832,7 @@ __defs["./demarrage-core.js"] = { map: {}, shims: {}, fn: function (module, expo
     RAPPEL_JOURS: RAPPEL_JOURS, MAX_JOURS: MAX_JOURS,
     isDate: isDate, aujourdhui: aujourdhui, joursEntre: joursEntre, fr: fr,
     enAttente: enAttente, debut: debut, dateValable: dateValable, resume: resume, badge: badge,
-    paiementOk: paiementOk, prelevementDecale: prelevementDecale, premierRejet: premierRejet, conditions: conditions, msDe: msDe
+    paiementOk: paiementOk, dejaEncaisse: dejaEncaisse, clientPaye: clientPaye, prelevementDecale: prelevementDecale, premierRejet: premierRejet, conditions: conditions, msDe: msDe
   };
 }));
 

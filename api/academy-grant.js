@@ -93,7 +93,7 @@ async function paiementManquant(lead, r) {
   if (Date.now() - signe > CONTRAT_RECENT_JOURS * 86400000) return false;
   try {
     const paiements = await paiementsDu(lead.id, lead.data);
-    return !paiements.some(function (p) { return Demarrage.paiementOk(p); });
+    return !Demarrage.clientPaye(paiements);
   } catch (e) {
     console.warn('[academy-grant] paiements illisibles :', e && e.message);
     return false;
