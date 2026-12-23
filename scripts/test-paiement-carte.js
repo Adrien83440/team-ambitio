@@ -408,7 +408,7 @@ test('admin : liste, ouverture un par un, frais, production', async function () 
   const l = (await route(f, { method: 'GET', query: { action: 'refus' } })).corps.lignes;
   assert.equal(l.length, 1); assert.equal(l[0].payable, true); assert.equal(l[0].montant, 1200); assert.equal(l[0].frais, 40); assert.equal(l[0].mandat, 'active');
   const post = function (b) { return route(f, { method: 'POST', body: b }); };
-  await post({ action: 'valider', id: ID, valide: true });
+  await post({ action: 'decider', ids: [ID], choix: 'ouvrir' });
   assert.ok(BASE._config.paiement_carte.echeancesValidees[ID].par);
   await post({ action: 'frais', gcPaymentId: 'PM2', retirer: true });
   assert.ok(carte().fraisRetires);
@@ -417,6 +417,33 @@ test('admin : liste, ouverture un par un, frais, production', async function () 
   assert.equal((await post({ action: 'reglages', frais: 500, testEmails: [] })).code, 400);
   assert.equal((await post({ action: 'actif', actif: true })).corps.reglages.depuis, AUJ);
   role = 'coach'; assert.equal((await post({ action: 'actif', actif: true })).code, 403);
+});
+test('admin : ne pas ouvrir l\'emporte sur tout, et se reprend', async function () {
+  depart(); GC.payments[2] = pm('PM3', -1, 'failed');
+  const f = require('../api/paiement-carte-admin.js'), ID3 = C.idDe('PM3');
+  const post = function (b) { return route(f, { method: 'POST', body: b }); };
+  const ligne = async function () { return (await route(f, { method: 'GET', query: { action: 'refus' } })).corps.lignes.find(function (x) { return x.id === ID; }); };
+  assert.equal((await post({ action: 'decider', ids: [ID], choix: 'fermer' })).code, 400, 'motif exigé');
+  assert.equal((await post({ action: 'decider', ids: [ID], choix: 'fermer', motif: 'autre' })).code, 400, 'note exigée');
+  assert.equal((await post({ action: 'decider', ids: ['PM2'], choix: 'ouvrir' })).code, 400);
+  assert.equal((await post({ action: 'decider', ids: [], choix: 'ouvrir' })).code, 400);
+  /* Récent, donc ouvert d'office : la fermeture le cache, le suivant devient payable. */
+  assert.equal((await post({ action: 'decider', ids: [ID], choix: 'fermer', motif: 'pas_du', note: 'erreur' })).code, 200);
+  let v = await vue();
+  assert.equal(v[1].carte, undefined); assert.equal(v[2].carte.etat, 'a_payer');
+  assert.equal((await A.ouvrir(EMAILS, ID)).code, 'indisponible');
+  let l = await ligne();
+  assert.equal(l.payable, true); assert.equal(l.fermee.motif, 'pas_du'); assert.equal(l.fermee.note, 'erreur');
+  assert.ok(Object.values(BASE.audit_log).some(function (x) { return x.action === 'decision_fermer' && x.motif === 'pas_du'; }));
+  await post({ action: 'decider', ids: [ID, ID3], choix: 'ouvrir' });
+  l = await ligne(); assert.equal(l.fermee, null); assert.ok(l.ouverte.par);
+  assert.equal((await vue())[1].carte.etat, 'a_payer');
+  await A.ouvrir(EMAILS, ID);
+  assert.equal((await post({ action: 'decider', ids: [ID], choix: 'fermer', motif: 'litige' })).code, 400, 'paiement ouvert chez l\'élève');
+  assert.equal(BASE._config.paiement_carte.echeancesFermees[ID], null);
+  depart(); BASE._config.paiement_carte.depuis = AUJ;
+  await post({ action: 'decider', ids: [ID], choix: 'ouvrir' }); assert.equal((await vue())[1].carte.etat, 'a_payer');
+  await post({ action: 'decider', ids: [ID], choix: 'attente' }); assert.equal((await vue())[1].carte, undefined);
 });
 test('cron : clé exigée', async function () {
   depart(); const f = require('../api/paiement-carte-cron.js');
