@@ -635,7 +635,7 @@ function renderDetail(id) {
   const timeline = (p.paymentsHistory || []).map(h => `
     <div class="pay-tl-item">
       <div class="pay-tl-dot" style="background:var(--pay-green)"></div>
-      <div class="pay-tl-text">💰 Prélèvement reçu — ${EURO(h.amount)}</div>
+      <div class="pay-tl-text">${h.moyen === 'carte' ? '💳 Réglé par carte' : '💰 Prélèvement reçu'} — ${EURO(h.amount)}</div>
       <div class="pay-tl-date">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : ''}</div>
     </div>`).join('');
 

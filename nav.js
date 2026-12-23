@@ -220,6 +220,7 @@
     // lien de la communauté Business, personnes autorisées à ajouter des séances.
     { id: 'admin-offres',      icon: '🔥', label: 'Offres & formules', href: 'admin-offres.html',      section: 'Administration', perm: '_admin' },
     { id: 'admin-billing',     icon: '🧾', label: 'Facturation',       href: 'admin-facturation.html', section: 'Administration', perm: '_admin' },
+    { id: 'admin-paiement-carte', icon: '💳', label: 'Paiements par carte', href: 'admin-paiement-carte.html', section: 'Administration', perm: '_admin' },
     // Réglages IA (programme IA 10/2026) : budget mensuel, interrupteur,
     // modèle par tâche, « cerveau Alteore ». Données via api/ai-admin.js.
     { id: 'admin-ia',          icon: '🤖', label: 'Réglages IA',       href: 'admin-ia.html',          section: 'Administration', perm: '_admin' },
@@ -320,7 +321,7 @@
        - login.html (écran d'accueil brandé à part) */
   const AL_REBRAND_PAGES = [
     'admin-data-center.html', 'admin-facturation.html', 'admin-invoice-edit.html',
-    'admin-numbers.html', 'admin-persons.html', 'admin-users.html',
+    'admin-numbers.html', 'admin-paiement-carte.html', 'admin-persons.html', 'admin-users.html',
     'alteoforms.html', 'booking-admin.html', 'clients-dedup.html',
     'csm-diagnostic.html', 'csm-import.html', 'formations.html',
     'formations-admin.html', 'payments.html',

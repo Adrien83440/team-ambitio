@@ -13,6 +13,11 @@
 //   → { ok:true, found:false, doute:true }  plusieurs fiches : rien n'est servi
 //
 //   POST { action: 'finances', emails }        prélèvements, factures, contrats
+//   POST { action: 'carte_ouvrir'|'carte_verifier', emails, id }   régler par
+//     carte une échéance refusée (23/12/2026). `id` = identifiant opaque servi
+//     par « finances ». → { ok:true, etat, url? } ou { ok:false, code }.
+//     AUCUN montant n'est accepté : tout est recalculé ici
+//     (api/_paiementCarteActions.js). Seule action de ce fichier qui écrit.
 //   POST { action: 'facture_pdf'|'contrat_pdf', emails, id }   → le PDF, ou 404
 //     (api/_espaceFinances.js ; jamais pour un coach : c'est l'Academy qui le
 //     vérifie, elle seule connaît la session)
@@ -22,7 +27,7 @@
 //
 // LISTE FERMÉE DE CHAMPS. Ni notes du coach (`notes`), ni synthèse non
 // partagée : le compte rendu d'une séance reste celui que le coach a envoyé à
-// l'Academy (api/academy-seance.js). N'ÉCRIT RIEN.
+// l'Academy (api/academy-seance.js). Hors paiement par carte, N'ÉCRIT RIEN.
 // ============================================================================
 'use strict';
 
@@ -31,7 +36,7 @@ const parseBody = require('./_parseBody');
 const { ficheParContrat } = require('./academy-client-info');
 const { finances, facturePdf, contratPdf } = require('./_espaceFinances');
 
-const ACTIONS = ['seances', 'finances', 'facture_pdf', 'contrat_pdf'];
+const ACTIONS = ['seances', 'finances', 'facture_pdf', 'contrat_pdf', 'carte_ouvrir', 'carte_verifier'];
 /* Vercel refuse une réponse de plus de ~4,5 Mo. */
 const MAX_PDF = 4 * 1024 * 1024;
 
@@ -91,6 +96,13 @@ module.exports = async (req, res) => {
 
   try {
     if (body.action === 'finances') { res.status(200).json(await finances(emails)); return; }
+    if (body.action === 'carte_ouvrir' || body.action === 'carte_verifier') {
+      const A = require('./_paiementCarteActions'); /* ici : inutile aux lectures */
+      const id = String(body.id || '');
+      if (!/^[0-9a-f]{32}$/.test(id)) { res.status(400).json({ ok: false, error: 'donnees_invalides' }); return; }
+      res.status(200).json(await (body.action === 'carte_ouvrir' ? A.ouvrir : A.verifier)(emails, id));
+      return;
+    }
     if (body.action !== 'seances') {
       const id = String(body.id || '');
       const pdf = await (body.action === 'facture_pdf' ? facturePdf : contratPdf)(emails, id);

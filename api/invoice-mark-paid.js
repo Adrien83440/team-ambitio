@@ -19,8 +19,8 @@
  * Response 200 : { success, paidAt, paidAmount }
  */
 
-const { admin, db, requireAuth, sendError, setCors } = require('./_billing-helpers');
-const qontoFlow = require('./_qonto-invoice-flow');
+const { db, requireAuth, sendError, setCors } = require('./_billing-helpers');
+const { marquerPayee } = require('./_factureReglee');
 
 const VALID_PAYMENT_METHODS = ['gocardless', 'transfer', 'card', 'check', 'cash', 'other'];
 
@@ -74,52 +74,10 @@ module.exports = async function(req, res) {
       const e = new Error('Facture déjà marquée comme payée'); e.status = 409; throw e;
     }
 
-    /* Update */
-    await invRef.update({
-      status: 'paid',
-      paidAt: admin.firestore.Timestamp.fromDate(paidAtDate),
-      paidAmount: paidAmount,
-      paidVia: paidVia,
-      paymentRef: paymentRef,
-      paidBy: user.uid,
-      paidByEmail: user.email || null,
-      paidMarkedAt: admin.firestore.FieldValue.serverTimestamp(),
-      timeline: admin.firestore.FieldValue.arrayUnion({
-        type: 'invoice_paid',
-        at: new Date().toISOString(),
-        by: user.uid,
-        byEmail: user.email || null,
-        amount: paidAmount,
-        via: paidVia,
-        ref: paymentRef,
-      }),
+    /* Écriture et report chez Qonto : partie commune avec le règlement par carte. */
+    const qontoPaid = await marquerPayee(invRef, invoice, {
+      montant: paidAmount, le: paidAtDate, via: paidVia, ref: paymentRef, par: user.uid, parEmail: user.email || null,
     });
-
-    /* ── Report du paiement chez Qonto ──
-       Uniquement si la facture y existe déjà : une facture en PDF maison n'a
-       rien à y synchroniser. On ne regarde volontairement PAS le flag
-       d'activation — si la facture est chez Qonto, elle doit y rester juste,
-       même si la génération a été désactivée entre-temps.
-
-       Best-effort strict : le marquage dans Alteore est déjà écrit et fait
-       foi. Un échec Qonto est tracé sur la facture, jamais remonté en erreur —
-       sinon un incident chez eux empêcherait d'encaisser chez nous.
-
-       L'écriture de la trace précède la réponse HTTP : Vercel coupe la
-       fonction dès res.end(). */
-    let qontoPaid = null;
-    const qontoInvoiceId = (invoice.qonto && invoice.qonto.invoiceId) || null;
-    if (qontoInvoiceId) {
-      qontoPaid = await qontoFlow.markPaidAtQonto(qontoInvoiceId, paidAtDate);
-      try {
-        await invRef.update({
-          'qonto.paidSyncedAt': qontoPaid.ok ? admin.firestore.FieldValue.serverTimestamp() : null,
-          'qonto.paidSyncError': qontoPaid.ok ? null : (qontoPaid.reason || 'échec'),
-        });
-      } catch (traceErr) {
-        console.error('[invoice-mark-paid] trace Qonto non écrite:', traceErr && traceErr.message);
-      }
-    }
 
     res.status(200).json({
       success: true,

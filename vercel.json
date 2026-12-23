@@ -129,6 +129,10 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/paiement-carte-cron",
+      "schedule": "3-53/10 * * * *"
+    },
+    {
       "path": "/api/nrp-sms",
       "schedule": "5-55/10 * * * *"
     },
@@ -164,7 +168,7 @@
     "api/{formations-drive,gmail-inbound-sync,instagram-webhook,invoice-qonto-sync,invoice-validate,mail-health-cron,mcp,rdv-presence,replay-closing-video,scoring,sign-session}.js": {
       "maxDuration": 60
     },
-    "api/{invoice-rejets,parcours-frein,parcours-rdv,parcours-suite,subscription-generate-invoice,team-pilotage}.js": {
+    "api/{academy-espace,gocardless-webhook,invoice-rejets,paiement-carte-admin,paiement-carte-cron,parcours-frein,parcours-rdv,parcours-suite,subscription-generate-invoice,team-pilotage}.js": {
       "maxDuration": 60
     },
     "api/{admin-sync-ringover-calls,ai-call,ai-client-risk,ai-closing-prep,ai-followup,ai-lead,ai-setter-feedback,ai-watchdog,booking-series-create,coaching-plan-revise,coaching-plan-suggest}.js": {

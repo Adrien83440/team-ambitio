@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paiements par carte · Alteore</title>
+<link rel="stylesheet" href="sales.css">
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script>if(!firebase.apps.length){firebase.initializeApp({apiKey:"AIzaSyDo30FASeWnhvx4mYWYungKOu4AMhyJz6o",authDomain:"ambitio-team.firebaseapp.com",projectId:"ambitio-team",storageBucket:"ambitio-team.firebasestorage.app",messagingSenderId:"1079366902268",appId:"1:1079366902268:web:b4ec1691dba54230339279"}); /* Firestore: auto-detect long-polling (corrige les blocages de connexion intermittents sous Safari) */ try { firebase.firestore().settings({ experimentalAutoDetectLongPolling: true }); } catch (e) { if (window.console) console.warn('[firestore] settings non appliques:', e && e.message); }}</script>
+<style>
+/* ═══════════════════════════════════════════════════════════════════════
+   admin-paiement-carte.html — Échéance refusée réglée par carte (23/12/2026)
+   Réglages, connexion Qonto, refus existants à ouvrir un par un, suivi.
+   Données : api/paiement-carte-admin.js. Règles : api/_paiementCarte.js.
+   ═══════════════════════════════════════════════════════════════════════ */
+.pc{padding:20px 26px 80px;max-width:1180px;margin:0 auto}
+.pc-top{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
+.pc-top h1{font-family:var(--font-d);font-size:21px;font-weight:800;line-height:1.2}
+.pc-top small{display:block;font-size:12.5px;color:var(--muted);margin-top:3px}
+.pc-pills{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto;margin-right:36px}
+.pc-pill{padding:7px 12px;border-radius:10px;font-size:12px;font-weight:700;border:1px solid var(--border);background:var(--bg2)}
+.pc-pill.vert{border-color:rgba(34,197,94,.5);color:#22c55e}
+.pc-pill.jaune{border-color:rgba(245,158,11,.6);color:#f59e0b}
+.pc-card{background:var(--bg2);border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.pc-card h2{font-size:14.5px;font-weight:800;margin:0 0 4px}
+.pc-card p{font-size:12.5px;color:var(--muted);line-height:1.5;margin:0 0 8px}
+.pc-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:12.5px}
+.pc-act{padding:8px 13px;border:1px solid var(--border2);border-radius:9px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;background:var(--bg3);color:var(--text)}
+.pc-act:hover{border-color:#2563eb}
+.pc-act:disabled{opacity:.5;cursor:default}
+.pc-act.pri{background:#2563eb;border-color:#2563eb;color:#fff}
+.pc-in{padding:8px 10px;background:var(--bg3);border:1.5px solid var(--border);border-radius:9px;color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box}
+.pc-scroll{overflow-x:auto}
+.pc-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.pc-table th{text-align:left;color:var(--muted);font-size:11.5px;font-weight:700;padding:6px 8px;border-bottom:1px solid var(--border2);white-space:nowrap}
+.pc-table td{padding:8px;border-bottom:1px solid var(--border);vertical-align:top}
+.pc-table small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.pc-table .n{text-align:right;white-space:nowrap}
+.pc-alerte{color:#f59e0b;font-weight:700}
+.pc-locked{padding:80px 20px;text-align:center;color:var(--muted);font-size:14px}
+.pc-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9999;max-width:90vw}
+.pc-toast.show{opacity:1}
+@media(max-width:900px){.pc{padding:16px 12px 70px}.pc-pills{margin-left:0}}
+</style>
+</head>
+<body>
+<main class="pc" id="mainView" style="display:none">
+  <header class="pc-top">
+    <div><h1>💳 Paiements par carte</h1><small>Un prélèvement refusé, réglé par l'élève depuis son espace Academy</small></div>
+    <div class="pc-pills" id="pcPills"></div>
+  </header>
+  <div id="pcEtat"></div>
+  <div class="pc-card"><h2>Prélèvements refusés</h2>
+    <p>Tels que chaque élève les verrait. Un refus d'avant l'ouverture reste caché tant que tu ne l'as pas ouvert ici. La lecture prend jusqu'à une minute et ne change rien.</p>
+    <button class="pc-act" type="button" data-action="refus">Lire les refus</button>
+    <div class="pc-scroll" id="pcRefus"></div></div>
+  <div class="pc-card"><h2>Suivi</h2><div class="pc-scroll" id="pcSuivi"></div></div>
+</main>
+<div class="pc-locked" id="lockedView" style="display:none">Module réservé aux administrateurs.</div>
+<div class="pc-toast" id="pcToast" role="status"></div>
+
+<script src="nav.js"></script>
+<script>
+(function () {
+'use strict';
+
+var S = { etat: null, refus: null, occupe: false };
+var RETOURS = {
+  ok: 'Qonto est relié.', refuse: 'Autorisation refusée chez Qonto.', lien_expire: 'La demande a expiré. Recommence.',
+  mauvais_titulaire: 'Ce compte Qonto n\'est pas celui d\'AMBITIO CORP : rien n\'a été relié.', mauvais_compte: 'Les paiements n\'arriveraient pas sur le bon compte : rien n\'a été relié.', erreur: 'Qonto n\'a pas pu être relié.'
+};
+var RAISONS = {
+  contestation: 'Contesté auprès de la banque : à traiter à la main', dossier_masque: 'Dossier masqué dans l\'espace élève (EI ou doute)', inconnu_de_team: 'Client inconnu de Team',
+  illisible: 'Lecture impossible, réessaie', deja_reglee_autrement: 'Déjà rattrapé, repris ailleurs, ou à traiter à la main'
+};
+var ALERTES = {
+  montant: 'montant inattendu', double_carte: 'payé deux fois par carte', double_prelevement: 'prélevé en plus de la carte', relance_annulee: 'nouvel essai annulé', relance_partie: 'nouvel essai parti à la banque',
+  sans_facture: 'facture absente', facture_annulee: 'facture annulée', facture_a_verifier: 'facture à vérifier', mandat: 'autorisation annulée', abandon: 'paiement abandonné', absent_de_qonto: 'absent de Qonto'
+};
+
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  if (s == null) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function toast(m) {
+  var t = $('pcToast');
+  t.textContent = m; t.className = 'pc-toast show';
+  clearTimeout(t._tm); t._tm = setTimeout(function () { t.className = 'pc-toast'; }, 5000);
+}
+function euro(n) { return Number(n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
+function jour(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '—'; }
+function nom(x) { return x.leadId ? '<a href="sales-contact.html?id=' + encodeURIComponent(x.leadId) + '">' + esc(x.nom || 'Fiche') + '</a>' : esc(x.nom || '—'); }
+function appel(url, corps) {
+  return firebase.auth().currentUser.getIdToken().then(function (t) {
+    var o = { headers: { 'Authorization': 'Bearer ' + t } };
+    if (corps) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(corps); }
+    return fetch(url, o);
+  }).then(function (r) { return r.json(); }).catch(function () { return { ok: false, error: 'Pas de réponse du serveur.' }; });
+}
+function faire(url, corps, apres) {
+  if (S.occupe) return;
+  S.occupe = true; boutons();
+  appel(url, corps).then(function (j) {
+    S.occupe = false; boutons();
+    if (!j.ok) { toast(j.error || 'Une erreur est survenue.'); return; }
+    apres(j);
+  });
+}
+function boutons() { var l = document.querySelectorAll('.pc-act'); for (var i = 0; i < l.length; i++) l[i].disabled = S.occupe; }
+function bouton(action, texte, plus, pri) { return '<button class="pc-act' + (pri ? ' pri' : '') + '" type="button" data-action="' + action + '"' + (plus || '') + '>' + texte + '</button>'; }
+
+function peindre() {
+  var r = S.etat.reglages, c = S.etat.connexion, h = '';
+  $('pcPills').innerHTML = '<span class="pc-pill' + (r.actif ? ' vert' : '') + '">' + (r.actif ? '● Allumé' : '○ Éteint') + '</span>'
+    + '<span class="pc-pill ' + (r.modeTest ? 'jaune">Mode test' : 'vert">Ouvert à tous') + '</span>';
+
+  h += '<div class="pc-card"><h2>Compte Qonto</h2><p>';
+  if (c.manquantes.length) h += 'Pas encore réglé dans Vercel. Il manque : ' + esc(c.manquantes.join(', ')) + '.';
+  else if (!c.connecteLe) h += 'Team n\'est pas encore autorisée à créer des liens de paiement.';
+  else if (c.pret) h += 'Relié à ' + esc(c.titulaire) + (c.iban ? ', compte ' + esc(c.iban) : '') + '. Les paiements y arrivent.';
+  else h += '<span class="pc-alerte">' + esc(c.probleme) + '</span>';
+  h += (c.bacASable ? ' <b>Bac à sable : aucun vrai paiement.</b>' : '') + '</p>'
+    + (c.manquantes.length ? '' : bouton('relier', c.connecteLe ? 'Relier à nouveau' : 'Relier Qonto', '', !c.connecteLe)) + '</div>';
+
+  h += '<div class="pc-card"><h2>Réglages</h2><p>' + (r.modeTest ? 'En mode test, seules les adresses ci-dessous voient le bouton.' : 'Tous les élèves dont les paiements sont visibles ont le bouton.')
+    + (r.depuis ? ' Refus ouverts d\'office depuis le ' + jour(r.depuis) + '.' : '') + '</p>'
+    + '<div class="pc-row"><label for="pcFrais">Frais par échéance (€)</label><input class="pc-in" id="pcFrais" type="number" min="0" max="100" step="0.01" style="width:100px" value="' + esc(r.frais) + '">'
+    + '<label for="pcEmails">Adresses de test</label><input class="pc-in" id="pcEmails" type="text" style="flex:1;min-width:240px" placeholder="prenom@exemple.com, …" value="' + esc(r.testEmails.join(', ')) + '">' + bouton('reglages', 'Enregistrer') + '</div>'
+    + '<div class="pc-row">' + bouton('actif', r.actif ? 'Éteindre' : 'Allumer', ' data-v="' + (r.actif ? '0' : '1') + '"', !r.actif)
+    + (r.modeTest ? '<input class="pc-in" id="pcConfirme" type="text" aria-label="Taper PRODUCTION" placeholder="PRODUCTION" style="width:140px">' + bouton('mode', 'Ouvrir à tous les élèves', ' data-v="1"') : bouton('mode', 'Revenir au mode test', ' data-v="0"')) + '</div></div>';
+  $('pcEtat').innerHTML = h;
+  peindreSuivi();
+}
+
+function etatSuivi(x) {
+  if (x.etat === 'paye') {
+    var att = x.suitesEnCours && x.suites.indexOf('facture') < 0 ? '<small>Facture à valider dans Facturation</small>' : (x.suitesEnCours ? '<small>Suites en cours</small>' : '');
+    return 'Payée par carte le ' + jour(x.payeLe) + att;
+  }
+  if (x.traitement) return 'En cours de confirmation';
+  if (x.etat === 'lien_ouvert') return 'Paiement ouvert';
+  if (x.etat === 'abandonne') return 'Non terminée, toujours due';
+  return 'Frais modifiés, pas encore payée';
+}
+function peindreSuivi() {
+  var l = S.etat.suivis, h = '';
+  if (!l.length) { $('pcSuivi').innerHTML = '<p>Aucun paiement par carte pour le moment.</p>'; return; }
+  h = '<table class="pc-table"><thead><tr><th>Client</th><th>Échéance</th><th class="n">Montant</th><th class="n">Frais</th><th>État</th><th>À regarder</th></tr></thead><tbody>';
+  l.forEach(function (x) {
+    var a = x.alertes.map(function (k) { return ALERTES[k] || k; });
+    var reste = '';
+    if (x.mandatAnnule) reste = x.reste ? x.reste.map(function (e) { return jour(e.date) + ' : ' + euro(e.montant); }).join('<br>') : 'Échéances restantes à établir à la main';
+    h += '<tr><td>' + nom(x) + '</td><td>' + jour(x.date) + '</td><td class="n">' + euro(x.echeance) + '</td><td class="n">' + euro(x.frais) + '</td><td>' + etatSuivi(x) + '</td><td>'
+      + (a.length ? '<span class="pc-alerte">' + esc(a.join(', ')) + '</span>' : '') + (reste ? '<small>Reste à remettre en place :<br>' + reste + '</small>' : '') + '</td></tr>';
+  });
+  $('pcSuivi').innerHTML = h + '</tbody></table>';
+}
+
+function peindreRefus() {
+  var l = S.refus, h = '';
+  if (!l.length) { $('pcRefus').innerHTML = '<p style="margin-top:10px">Aucun prélèvement refusé.</p>'; return; }
+  h = '<table class="pc-table" style="margin-top:10px"><thead><tr><th>Client</th><th>Prélèvement du</th><th class="n">Échéance</th><th class="n">Frais</th><th class="n">Total</th><th>Autorisation</th><th>Élève</th></tr></thead><tbody>';
+  l.forEach(function (x, n) {
+    var act;
+    if (x.regle) act = 'Réglé par carte';
+    else if (!x.payable) act = '<small>' + esc(RAISONS[x.raison] || x.raison) + '</small>';
+    else {
+      act = (x.recente ? 'Ouvert d\'office' : bouton('valider', x.validee ? 'Refermer' : 'Ouvrir à l\'élève', ' data-n="' + n + '"', !x.validee)) + ' '
+        + bouton('frais', x.fraisRetires ? 'Remettre les frais' : 'Retirer les frais', ' data-n="' + n + '"');
+    }
+    h += '<tr><td>' + nom(x) + '</td><td>' + jour(x.date) + '</td><td class="n">' + euro(x.montant) + '</td><td class="n">' + (x.payable ? euro(x.frais) : '—') + '</td><td class="n">' + (x.payable ? '<b>' + euro(x.montant + x.frais) + '</b>' : '—') + '</td><td>'
+      + (x.mandat === 'active' ? 'Active' : '<span class="pc-alerte">' + (x.mandat === 'cancelled' ? 'Annulée' : esc(x.mandat || 'Inconnue')) + '</span>') + '</td><td>' + act + '</td></tr>';
+  });
+  $('pcRefus').innerHTML = h + '</tbody></table>';
+}
+
+document.addEventListener('click', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('.pc-act') : null;
+  if (!b) return;
+  var a = b.getAttribute('data-action'), v = b.getAttribute('data-v') === '1', x = S.refus && S.refus[Number(b.getAttribute('data-n'))];
+  var API = '/api/paiement-carte-admin';
+  function maj(j) { S.etat = j; peindre(); toast('Enregistré.'); }
+  if (a === 'relier') faire('/api/qonto-oauth', {}, function (j) { window.location.href = j.url; });
+  else if (a === 'reglages') faire(API, { action: 'reglages', frais: $('pcFrais').value, testEmails: $('pcEmails').value.split(/[\s,;]+/) }, maj);
+  else if (a === 'actif') faire(API, { action: 'actif', actif: v }, maj);
+  else if (a === 'mode') faire(API, { action: 'mode', production: v, confirmation: v ? $('pcConfirme').value.trim() : '' }, maj);
+  else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; peindreRefus(); }); }
+  else if (a === 'valider') faire(API, { action: 'valider', id: x.id, valide: !x.validee }, function () { x.validee = !x.validee; peindreRefus(); });
+  else if (a === 'frais') faire(API, { action: 'frais', gcPaymentId: x.gcPaymentId, retirer: !x.fraisRetires }, function () {
+    x.fraisRetires = !x.fraisRetires; x.frais = x.fraisRetires ? 0 : S.etat.reglages.frais; peindreRefus();
+  });
+});
+
+firebase.auth().onAuthStateChanged(function (user) {
+  if (!user) { window.location.href = 'login.html'; return; }
+  if ((localStorage.getItem('ambitio_role') || '') !== 'admin') { $('lockedView').style.display = ''; return; }
+  $('mainView').style.display = '';
+  var q = new URLSearchParams(window.location.search).get('qonto');
+  if (q) { toast(RETOURS[q] || RETOURS.erreur); window.history.replaceState(null, '', window.location.pathname); }
+  faire('/api/paiement-carte-admin', null, function (j) { S.etat = j; peindre(); });
+});
+
+})();
+</script>
+</body>
+</html>
