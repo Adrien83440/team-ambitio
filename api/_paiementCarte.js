@@ -10,7 +10,9 @@
 // Réglage : _config/paiement_carte
 //   actif (faux), modeTest (vrai : seulement testEmails), frais (40 €, TTC),
 //   depuis ('AAAA-MM-JJ', posé à l'allumage : un prélèvement plus ancien exige
-//   d'être validé un par un), echeancesValidees { <id opaque>: { par, le } }.
+//   d'être validé un par un), echeancesValidees { <id opaque>: { par, le } },
+//   echeancesFermees { <id opaque>: { par, le, motif, note } } : refus d'un admin,
+//   qui l'emporte toujours, même sur un prélèvement récent ouvert d'office.
 // Données : paiements_carte/{id}, Admin SDK seul, aucune règle navigateur.
 //   id = empreinte du prélèvement GoCardless : c'est le SEUL identifiant que
 //   l'Academy reçoit.
@@ -22,7 +24,8 @@
 const crypto = require('crypto');
 const { db } = require('./_firebaseAdmin');
 
-const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {} };
+const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {} };
+const MOTIFS = ['regle_autrement', 'arrangement', 'litige', 'pas_du', 'autre'];
 const FRAIS_MAX = 100;
 const REFUSES = ['failed', 'customer_approval_denied'];
 const EN_RELANCE = ['pending_submission', 'submitted'];
@@ -41,6 +44,7 @@ function normaliser(d) {
     testEmails: (Array.isArray(c.testEmails) ? c.testEmails : []).map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(Boolean),
     depuis: /^\d{4}-\d{2}-\d{2}$/.test(String(c.depuis || '')) ? c.depuis : null,
     echeancesValidees: c.echeancesValidees && typeof c.echeancesValidees === 'object' ? c.echeancesValidees : {},
+    echeancesFermees: c.echeancesFermees && typeof c.echeancesFermees === 'object' ? c.echeancesFermees : {},
   };
 }
 async function config() {
@@ -98,6 +102,7 @@ function eligibilite(p, o) {
   if (!o.sansReglage) {
     if (!cfg.actif) return non('eteint');
     if (cfg.modeTest && !(o.emails || []).some(function (e) { return cfg.testEmails.indexOf(e) >= 0; })) return non('mode_test');
+    if (cfg.echeancesFermees[idDe(p.id)]) return non('fermee');
     if (!(cfg.depuis && (p.charge_date || '') >= cfg.depuis) && !cfg.echeancesValidees[idDe(p.id)]) return non('a_valider');
   }
   return { ok: true };
@@ -171,6 +176,6 @@ function resteAPlanifier(p, paiement, gcPlan, cartes, ajouterMois) {
 }
 
 module.exports = {
-  DEFAUTS, FRAIS_MAX, idDe, normaliser, config, lireCartes, paiementDe, fraisDe, lienValide,
+  DEFAUTS, FRAIS_MAX, MOTIFS, idDe, normaliser, config, lireCartes, paiementDe, fraisDe, lienValide,
   eligibilite, adapter, unSeul, resteAPlanifier,
 };
