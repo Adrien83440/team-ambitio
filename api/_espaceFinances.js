@@ -10,6 +10,10 @@
 // Client EI ou cas contradictoire : ni prélèvement ni facture. Son contrat
 // signé reste visible, puisqu'il est trouvé par l'adresse du signataire.
 //
+// Échéance refusée payable par carte (23/12/2026) : règles dans
+// api/_paiementCarte.js ; la ligne porte alors `carte`, et `moyen: 'carte'` une
+// fois réglée. Éteint, rien de tout cela n'apparaît.
+//
 // N'ÉCRIT RIEN (api/gocardless-status.js, lui, écrit : ne pas s'en servir ici).
 // ============================================================================
 'use strict';
@@ -17,6 +21,7 @@
 const { db } = require('./_firebaseAdmin');
 const { indexer, rapprocher, norm } = require('./_espaceEleve');
 const Echeancier = require('../echeancier-core.js');
+const Carte = require('./_paiementCarte');
 
 const EMISES = ['validated', 'sent', 'paid'];
 const JOURS_PREPARATION = 45;
@@ -118,10 +123,13 @@ function prelevementsPourEleve(gc, factures, paiements, aujourdhui) {
     if (statut === 'non_abouti' && f && f._rejetGc && f.status === 'paid') statut = 'paye';
     if (statut === 'non_abouti' && repris(p)) return;
     const numero = f && emise(f) ? f.number : '';
-    lignes.push({
+    const ligne = {
       date: p.charge_date || '', montant: montant, statut: statut, facture: numero,
       factureEnPreparation: statut === 'paye' && !numero && (p.charge_date || '') >= limite,
-    });
+    };
+    if (statut === 'paye' && p._moyen) Object.assign(ligne, p._moyen);
+    if (statut !== 'paye' && p._carte) { ligne.carte = p._carte; ligne._gc = p._brut || p; }
+    lignes.push(ligne);
   });
   function aVenir(date, montant) {
     lignes.push({ date: date, montant: montant, statut: 'prevu', facture: '', factureEnPreparation: false });
@@ -151,7 +159,7 @@ function prelevementsPourEleve(gc, factures, paiements, aujourdhui) {
     ((doc && doc.echeances) || []).forEach(function (x) { aVenir(x.date, Number(x.amount) || 0); });
   });
 
-  return lignes.sort(function (a, b) { return a.date.localeCompare(b.date); })
+  return Carte.unSeul(lignes.sort(function (a, b) { return a.date.localeCompare(b.date); }))
     .map(function (x, n) { return Object.assign({ id: 'e' + (n + 1) }, x); });
 }
 
@@ -194,7 +202,7 @@ async function dossierDe(emails) {
     signes.select('status', 'audience', 'leadId', 'clientEmail', 'signers', 'templateName', 'signedAt').get().then(docs),
     parLots('leads', 'email', emails, ['email', '_merged']),
     champs('payments', ['contractRequestId', 'leadId', 'leadEmail', 'gcCustomerId', 'gcPaymentId', 'paymentsHistory',
-      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'echeances']),
+      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'echeances', 'gcMandateId', 'lastPaymentFailure', 'leadName']),
     champs('invoice_clients', ['email', 'gcCustomerId', 'gocardlessCustomerId', 'billingScope']),
     db.collection('_config').doc('billing').get(),
   ]);
@@ -254,6 +262,20 @@ async function lireGoCardless(customers) {
   return gc;
 }
 
+/* Les lignes AVEC leur prélèvement GoCardless (`_gc`), pour le serveur seul. */
+async function lignesDe(r, emails, sansReglage) {
+  const lus = await Promise.all([lireGoCardless(r.customers), Carte.lireCartes(r.customers), Carte.config()]);
+  const gc = Carte.adapter(lus[0], {
+    cartes: lus[1], cfg: lus[2], paiements: r.paiements, factures: r.factures, emails: emails, maintenant: Date.now(), sansReglage: sansReglage,
+  });
+  return prelevementsPourEleve(gc, r.factures, r.paiements, jourParis(new Date()));
+}
+/* sansReglage : liste des admins, bouton éteint compris. */
+async function lignesCarte(emails, sansReglage) {
+  const r = await dossierDe(emails);
+  return { dossier: r, lignes: r.ouvert ? (await lignesDe(r, emails, sansReglage)).filter(function (l) { return l.carte; }) : [] };
+}
+
 /* ── Réponses ──────────────────────────────────────────────────────────── */
 
 async function finances(emails) {
@@ -270,8 +292,7 @@ async function finances(emails) {
     .concat(r.paiements.map(function (p) { return norm(p.leadEmail); })))
     .filter(function (e) { return emails.indexOf(e) < 0; });
   try {
-    const auj = jourParis(new Date());
-    out.prelevements = prelevementsPourEleve(await lireGoCardless(r.customers), r.factures, r.paiements, auj);
+    out.prelevements = (await lignesDe(r, emails)).map(function (l) { delete l._gc; return l; });
   } catch (e) {
     console.warn('[academy-espace] GoCardless illisible :', e && e.message);
     out.echeancierIndisponible = true;
@@ -303,4 +324,4 @@ async function contratPdf(emails, id) {
   return b64 ? { nom: 'contrat-signe', contenu: Buffer.from(b64, 'base64') } : null;
 }
 
-module.exports = { finances, facturePdf, contratPdf, prelevementsPourEleve, facturesPourEleve };
+module.exports = { lignesCarte, lireGoCardless, jourParis, finances, facturePdf, contratPdf, prelevementsPourEleve, facturesPourEleve };

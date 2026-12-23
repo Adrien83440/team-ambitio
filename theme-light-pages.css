@@ -546,6 +546,12 @@ body:where(.light-theme).al-rebrand .ap-btn.primary, body:where(.light-theme).al
 :where(body.light-theme[data-al-page="admin-offres"]) .hist{color:rgba(17,19,36,.81);}
 :where(body.light-theme[data-al-page="admin-offres"]) .locked{color:rgba(17,19,36,.71);}
 :where(body.light-theme[data-al-page="admin-offres"]) .of-toast{background:var(--bg4); -webkit-backdrop-filter:blur(22px) saturate(1.6); backdrop-filter:blur(22px) saturate(1.6);}
+/* admin-paiement-carte.html (5) */
+:where(body.light-theme[data-al-page="admin-paiement-carte"]) .pc-pill.vert{color:#17843f;}
+:where(body.light-theme[data-al-page="admin-paiement-carte"]) .pc-pill.jaune{color:#9c6b17;}
+:where(body.light-theme[data-al-page="admin-paiement-carte"]) .pc-card{background-image:linear-gradient(165deg,rgba(255,255,255,.42),rgba(255,255,255,.12) 45%,rgba(255,255,255,.28)); border-color:rgba(255,255,255,.85); box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.45),0 0 0 1px rgba(17,19,36,.12),0 2px 6px rgba(24,28,52,.08),0 18px 40px -14px rgba(24,28,52,.30);}
+:where(body.light-theme[data-al-page="admin-paiement-carte"]) .pc-alerte{color:#9c6b17;}
+:where(body.light-theme[data-al-page="admin-paiement-carte"]) .pc-toast{background:var(--bg3); -webkit-backdrop-filter:blur(22px) saturate(1.6); backdrop-filter:blur(22px) saturate(1.6);}
 /* admin-persons.html (9) */
 :where(body.light-theme[data-al-page="admin-persons"]) .ap-side-pill > span{background:rgba(17,19,36,.01);}
 :where(body.light-theme[data-al-page="admin-persons"]) .ap-side-pill.active > span{background:rgba(17,19,36,.03);}

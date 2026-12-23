@@ -127,15 +127,18 @@ module.exports = async (req, res) => {
     }
 
     // Sync Firestore avec les données live
-    const paidRaw = result.payments.filter(p => p.status === 'paid_out' || p.status === 'confirmed');
+    /* Échéances refusées réglées par carte (23/12/2026) : GoCardless les dit
+       toujours en échec, Team fait foi. Les perdre les remettrait en impayé. */
+    const parCarte = (pay.paymentsHistory || []).filter(h => h && h.moyen === 'carte');
+    const paidRaw = result.payments.filter(p => (p.status === 'paid_out' || p.status === 'confirmed') && !parCarte.some(h => h.gcPaymentId === p.id));
     // Déduplique par gcPaymentId (protection contre double-sync)
     const seenIds = new Set();
     const paidPayments = paidRaw.filter(p => { if (seenIds.has(p.id)) return false; seenIds.add(p.id); return true; });
-    const paidAmount = paidPayments.reduce((s, p) => s + p.amount, 0);
+    const paidAmount = paidPayments.concat(parCarte).reduce((s, p) => s + p.amount, 0);
     const updateData = {
-      paidCount: paidPayments.length,
+      paidCount: paidPayments.length + parCarte.length,
       paidAmount: Math.round(paidAmount * 100) / 100,
-      paymentsHistory: paidPayments.map(p => ({ gcPaymentId: p.id, amount: p.amount, date: p.chargeDate, status: p.status })),
+      paymentsHistory: paidPayments.map(p => ({ gcPaymentId: p.id, amount: p.amount, date: p.chargeDate, status: p.status })).concat(parCarte),
       gcLastSyncAt: require('firebase-admin').firestore.FieldValue.serverTimestamp()
     };
     if (result.subscription) {

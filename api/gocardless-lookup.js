@@ -182,13 +182,18 @@ module.exports = async (req, res) => {
     const existingPays = await db.collection('payments')
       .where('leadId', '==', leadId).get();
 
+    /* Échéances refusées réglées par carte (23/12/2026) : voir gocardless-status.js. */
+    const parCarte = [];
+    existingPays.docs.forEach(d => ((d.data() || {}).paymentsHistory || []).forEach(h => {
+      if (h && h.moyen === 'carte' && !parCarte.some(x => x.gcPaymentId === h.gcPaymentId)) parCarte.push(h);
+    }));
     const paidRaw = result.payments.filter(p =>
-      p.status === 'paid_out' || p.status === 'confirmed'
+      (p.status === 'paid_out' || p.status === 'confirmed') && !parCarte.some(h => h.gcPaymentId === p.id)
     );
     // Déduplique par id (protection contre double-lookup)
     const seenPay = new Set();
     const paidPayments = paidRaw.filter(p => { if (seenPay.has(p.id)) return false; seenPay.add(p.id); return true; });
-    const paidAmount = paidPayments.reduce((s, p) => s + p.amount, 0);
+    const paidAmount = paidPayments.concat(parCarte).reduce((s, p) => s + p.amount, 0);
 
     const gcFields = {
       gcCustomerId: customerId,
@@ -197,14 +202,14 @@ module.exports = async (req, res) => {
       status: activeSub
         ? (activeSub.status === 'finished' ? 'completed' : activeSub.status === 'active' ? 'active' : 'mandate_active')
         : (activeMandate ? 'mandate_active' : 'draft'),
-      paidCount: paidPayments.length,
+      paidCount: paidPayments.length + parCarte.length,
       paidAmount: Math.round(paidAmount * 100) / 100,
       paymentsHistory: paidPayments.map(p => ({
         gcPaymentId: p.id,
         amount: p.amount,
         date: p.chargeDate,
         status: p.status
-      })),
+      })).concat(parCarte),
       gcLastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     };

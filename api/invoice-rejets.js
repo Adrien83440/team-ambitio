@@ -55,6 +55,7 @@
  */
 
 const { admin, db, requireAuth, sendError, setCors } = require('./_billing-helpers');
+const { idDe: idCarte } = require('./_paiementCarte');
 
 const GC_ENV = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox' ? 'sandbox' : 'live';
 const GC_BASE = GC_ENV === 'sandbox' ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
@@ -161,6 +162,14 @@ async function paymentsOfMandate(ctx, mandateId) {
     ctx.mandatePayments[mandateId] = await gcPaginate('payments', { mandate: mandateId }, 4);
   }
   return ctx.mandatePayments[mandateId];
+}
+
+/* Réglé par carte dans l'espace élève (23/12/2026) : la facture de CETTE
+   échéance reste due à l'élève. Un prélèvement ponctuel du même montant ne la
+   « rattrape » pas, il paie autre chose. */
+async function regleParCarte(gcPaymentId) {
+  const s = await db.collection('paiements_carte').doc(idCarte(gcPaymentId)).get();
+  return s.exists && !!(s.data() || {}).paye;
 }
 
 /* Prélèvement ponctuel encaissé (hors abonnement / échéancier), même mandat,
@@ -379,7 +388,7 @@ async function traiterRejet(ctx, gp) {
   base.clientId = client ? client.id : null;
   if (client && client.billingScope === 'ei') return Object.assign(base, { action: 'ignore_ei' });
 
-  const rattrapage = await findRattrapage(ctx, gp);
+  const rattrapage = await regleParCarte(gp.id) ? null : await findRattrapage(ctx, gp);
   if (rattrapage) return Object.assign(base, { action: 'rattrape', rattrapage: rattrapage });
 
   const cause = await causeOf(gp);
@@ -513,6 +522,8 @@ async function rapprocher(ctx, inv) {
   out.gcStatus = gp.status;
   const now = new Date().toISOString();
   const draftEncore = inv.status === 'draft';
+  /* La suite (mention, encaissement) est faite par api/_paiementCarteActions.js. */
+  if (await regleParCarte(inv.gcPaymentId)) return Object.assign(out, { action: 'regle_par_carte' });
 
   if (gp.status === 'paid_out') {
     out.action = draftEncore ? 'encaisse_brouillon_normal' : 'encaisse_apres_validation';
@@ -626,7 +637,7 @@ async function run(opts) {
   }
 
   result.durationMs = Date.now() - ctx.startedAt;
-  const ecrit = ctx.apply && (result.totaux.crees > 0 || result.totaux.convertis > 0 || result.rapprochements.some(function (x) { return x.action !== 'representation_en_cours' && x.action !== 'erreur'; }));
+  const ecrit = ctx.apply && (result.totaux.crees > 0 || result.totaux.convertis > 0 || result.rapprochements.some(function (x) { return x.action !== 'representation_en_cours' && x.action !== 'regle_par_carte' && x.action !== 'erreur'; }));
   if (ctx.apply) {
     try {
       await db.collection('_config').doc('billing').set({

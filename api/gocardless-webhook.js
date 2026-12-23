@@ -30,6 +30,8 @@ const { db, admin } = require('./_firebaseAdmin');
 /* Échéanciers GoCardless (paiement fractionné, 01/12/2026) : traités ici,
    la Cloud Function ne les connaît pas. */
 const echeancierGc = require('./_echeancierGc');
+/* Échéance refusée réglée par carte (23/12/2026) : ne repart jamais. */
+const { filtrerEvenements } = require('./_paiementCarteActions');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox'
   ? 'https://api-sandbox.gocardless.com'
@@ -144,11 +146,15 @@ const handler = async (req, res) => {
     return;
   }
 
-  const events = Array.isArray(payload && payload.events) ? payload.events : [];
+  let events = Array.isArray(payload && payload.events) ? payload.events : [];
   if (!events.length) {
     res.status(200).json({ received: 0 });
     return;
   }
+
+  // ─── 3 a. Échéances réglées par carte : un nouvel essai est annulé, et notre
+  // propre annulation n'est pas prise pour un nouvel échec. Ne lève jamais.
+  events = await filtrerEvenements(events);
 
   // ─── 3 bis. Échéanciers (Instalment) : mis à jour ici, avant webhook_inbox ─
   // Ne lève jamais (try/catch par événement dans le module).
