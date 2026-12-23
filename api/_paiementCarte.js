@@ -12,7 +12,9 @@
 //   depuis ('AAAA-MM-JJ', posé à l'allumage : un prélèvement plus ancien exige
 //   d'être validé un par un), echeancesValidees { <id opaque>: { par, le } },
 //   echeancesFermees { <id opaque>: { par, le, motif, note } } : refus d'un admin,
-//   qui l'emporte toujours, même sur un prélèvement récent ouvert d'office.
+//   qui l'emporte toujours, même sur un prélèvement récent ouvert d'office,
+//   fermeture (faux) : l'espace se ferme quand une échéance ouverte au paiement
+//   n'est pas réglée en 7 jours (api/_paiementCarteFermeture.js).
 // Données : paiements_carte/{id}, Admin SDK seul, aucune règle navigateur.
 //   id = empreinte du prélèvement GoCardless : c'est le SEUL identifiant que
 //   l'Academy reçoit.
@@ -24,7 +26,8 @@
 const crypto = require('crypto');
 const { db } = require('./_firebaseAdmin');
 
-const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {} };
+const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {}, fermeture: false };
+const JOURS_FERMETURE = 7;
 const MOTIFS = ['regle_autrement', 'arrangement', 'litige', 'pas_du', 'autre'];
 const FRAIS_MAX = 100;
 const REFUSES = ['failed', 'customer_approval_denied'];
@@ -39,6 +42,7 @@ function normaliser(d) {
   const f = Number(c.frais);
   return {
     actif: c.actif === true,
+    fermeture: c.fermeture === true,
     modeTest: c.modeTest !== false,
     frais: isFinite(f) && f >= 0 && f <= FRAIS_MAX ? Math.round(f * 100) / 100 : DEFAUTS.frais,
     testEmails: (Array.isArray(c.testEmails) ? c.testEmails : []).map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(Boolean),
@@ -76,6 +80,26 @@ function paiementDe(p, paiements) {
   return mandat.length === 1 ? mandat[0] : null;
 }
 
+/* PURE. Un admin l'a ouverte, ou elle est récente et il ne l'a pas fermée. */
+function ouverte(cfg, p) {
+  const id = idDe(p.id);
+  return !cfg.echeancesFermees[id] && (!!cfg.echeancesValidees[id] || (!!cfg.depuis && (p.charge_date || '') >= cfg.depuis));
+}
+
+function ajouterJours(ymd, n) {
+  const d = new Date(ymd + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+/* PURE. Le délai de 7 jours court-il toujours ? Pas vue payable depuis plus de
+   2 jours (nouvel essai, règle éteinte, « à décider ») : il repart de zéro. */
+function delaiSuivi(doc, jour) {
+  const x = doc && doc.delai;
+  return !!(x && x.depuis && x.vuLe && ajouterJours(x.vuLe, 2) >= jour);
+}
+/* Dernier jour pour régler. */
+function limiteDe(delai) { return ajouterJours(delai.depuis, JOURS_FERMETURE); }
+
 function fraisDe(cfg, doc) { return doc && doc.fraisRetires ? 0 : cfg.frais; }
 function lienValide(doc, maintenant) {
   return !!(doc && doc.etat === 'lien_ouvert' && doc.lien && doc.lien.url && Number(doc.lien.expireLe) > maintenant);
@@ -103,7 +127,7 @@ function eligibilite(p, o) {
     if (!cfg.actif) return non('eteint');
     if (cfg.modeTest && !(o.emails || []).some(function (e) { return cfg.testEmails.indexOf(e) >= 0; })) return non('mode_test');
     if (cfg.echeancesFermees[idDe(p.id)]) return non('fermee');
-    if (!(cfg.depuis && (p.charge_date || '') >= cfg.depuis) && !cfg.echeancesValidees[idDe(p.id)]) return non('a_valider');
+    if (!ouverte(cfg, p)) return non('a_valider');
   }
   return { ok: true };
 }
@@ -128,12 +152,14 @@ function adapter(gc, o) {
     }
     if (p.status === 'submitted') return Object.assign({}, p, { _carte: { etat: 'presentation' } });
     const frais = fraisDe(o.cfg, doc);
+    const annonce = o.cfg.fermeture && EN_RELANCE.indexOf(p.status) < 0 && delaiSuivi(doc, new Date(o.maintenant).toISOString().slice(0, 10))
+      && !doc.delai.leve && !doc.delai.fermeLe;
     return Object.assign({}, p, {
       status: 'failed', _brut: p,
-      _carte: {
+      _carte: Object.assign({
         etat: doc && doc.traitement ? 'verification' : (lienValide(doc, o.maintenant) ? 'en_cours' : 'a_payer'),
         id: idDe(p.id), frais: frais, total: Math.round(Number(p.amount) + frais * 100) / 100,
-      },
+      }, annonce ? { limite: limiteDe(doc.delai) } : {}),
     });
   });
   return Object.assign({}, gc, { payments: payments });
@@ -176,6 +202,6 @@ function resteAPlanifier(p, paiement, gcPlan, cartes, ajouterMois) {
 }
 
 module.exports = {
-  DEFAUTS, FRAIS_MAX, MOTIFS, idDe, normaliser, config, lireCartes, paiementDe, fraisDe, lienValide,
+  DEFAUTS, FRAIS_MAX, MOTIFS, REFUSES, JOURS_FERMETURE, ouverte, delaiSuivi, limiteDe, idDe, normaliser, config, lireCartes, paiementDe, fraisDe, lienValide,
   eligibilite, adapter, unSeul, resteAPlanifier,
 };

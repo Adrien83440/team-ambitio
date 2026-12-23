@@ -388,6 +388,12 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   (`gcScheduleStatus`, completed / cancelled ; creation_failed → retour en « mandat actif » sans échéancier, `gcScheduleFailure`),
   paidCount / paidAmount / paymentsHistory (une fois par prélèvement), lastPaymentFailure. La Cloud Function n'est pas modifiée (elle fait
   toujours une facture par prélèvement encaissé). Anciens paiements fractionnés en abonnement : inchangés jusqu'à leur fin.
+- **Échéance refusée réglée par carte (23/12/2026)** : l'élève paie depuis l'Academy un prélèvement refusé + 40 € de frais, par un lien Qonto à
+  usage unique. Règles `api/_paiementCarte.js`, actes `api/_paiementCarteActions.js`, réglages `admin-paiement-carte.html`
+  (`_config/paiement_carte`, éteint et en mode test par défaut), cron `api/paiement-carte-cron.js`. GoCardless reste « failed », Team fait foi.
+  Fermeture de l'espace : premier prélèvement rejeté → aussitôt (`api/_accesPaiement.js`) ; échéances suivantes → après 7 jours pleins où
+  l'élève pouvait payer (`api/_paiementCarteFermeture.js`, `fermeture` faux par défaut, `leads.accesPaiement.motif: 'echeance'`). Jamais pour
+  une échéance « Ne pas ouvrir », à décider ou contestée. Tests : `node --test scripts/test-paiement-carte.js`.
 - **Départ d'un membre : TOUT passe au destinataire (01/12/2026, demande d'Adrien après le départ de Claire)** : « Archiver &
   transférer » (Admin → Utilisateurs) appelle `api/member-transfer.js` (aperçu à blanc, puis exécution ; « 🔁 Terminer le transfert »
   sur un compte déjà archivé, rien n'est transféré deux fois). Avant, seuls les leads bougeaient : les RDV restaient sur la fiche agenda

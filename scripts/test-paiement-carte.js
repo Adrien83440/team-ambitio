@@ -81,18 +81,19 @@ let academy = [], academyRep = null, qontoFactures = [], role = 'admin';
 const charge = Module._load;
 Module._load = function (r) {
   if (r === './_firebaseAdmin') return { db: db, admin: { firestore: { FieldValue: FieldValue, Timestamp: Timestamp }, auth: function () { return {}; } } };
-  if (r === './_accesPaiement') return { ouvrirSiPaye: async function (id) { academy.push(id); return academyRep; } };
+  if (r === './_accesPaiement') return Object.assign({}, charge.apply(this, arguments), { ouvrirSiPaye: async function (id) { academy.push(id); return academyRep; } });
   if (r === './_qonto-invoice-flow') return { markPaidAtQonto: async function (id) { qontoFactures.push(id); return { ok: true }; } };
   if (r === './_verifyFirebaseAuth') return { requireAdmin: async function (req, res) { if (role === 'admin') return { uid: 'u1', email: 'admin@exemple.com' }; res.status(403).json({ error: 'non' }); return null; } };
   return charge.apply(this, arguments);
 };
 
 /* ── Faux GoCardless et faux Qonto ── */
-let GC, QT, appels;
+let GC, QT, appels, pont = [], pontKo = false;
 function rep(code, j) { return { ok: code < 400, status: code, json: async function () { return j; }, text: async function () { return JSON.stringify(j); } }; }
 global.fetch = async function (url, o) {
   const u = new URL(url), m = (o && o.method) || 'GET', c = u.pathname, corps = o && o.body && o.body[0] === '{' ? JSON.parse(o.body) : null;
   appels.push(m + ' ' + c);
+  if (/academy/.test(u.host)) { if (pontKo) return rep(503, {}); pont.push(corps.email + ' ' + corps.attendu); return rep(200, { ok: true, found: true }); }
   if (/gocardless/.test(u.host)) {
     const p = c.match(/^\/payments\/([^/]+)(\/actions\/cancel)?$/);
     if (p) {
@@ -444,6 +445,106 @@ test('admin : ne pas ouvrir l\'emporte sur tout, et se reprend', async function 
   depart(); BASE._config.paiement_carte.depuis = AUJ;
   await post({ action: 'decider', ids: [ID], choix: 'ouvrir' }); assert.equal((await vue())[1].carte.etat, 'a_payer');
   await post({ action: 'decider', ids: [ID], choix: 'attente' }); assert.equal((await vue())[1].carte, undefined);
+});
+/* ── Espace fermé après 7 jours ── */
+const P = require('../api/_paiementCarteFermeture');
+const vrai = require.cache[require.resolve('../api/_accesPaiement.js')].exports;
+function a(j, h) { return Date.parse(jour(j) + 'T' + (h || '10:05') + ':00Z'); }
+function delai() {
+  depart(); pont = []; pontKo = false; BASE._config.paiement_carte.fermeture = true;
+  BASE.leads.l1.nom = 'Client Essai'; BASE.leads.l1.accesPaiement = { statut: 'ouvert', ouvertLe: a(-60), manuel: false };
+}
+const jours = async function (de, au) { let b; for (let j = de; j <= au; j++) b = await P.passage({ maintenant: a(j), alerter: async function (id, s) { cloche.push(s); } }); return b; };
+let cloche = [];
+const acces = function () { return BASE.leads.l1.accesPaiement; };
+test('7 jours : annoncés, puis l\'espace se ferme, et se rouvre au paiement', async function () {
+  delai(); cloche = [];
+  assert.equal((await vue())[1].carte.limite, undefined);
+  await jours(0, 0);
+  assert.equal(carte().delai.depuis, AUJ); assert.equal((await vue())[1].carte.limite, jour(7));
+  await jours(1, 7);
+  assert.equal(acces().statut, 'ouvert'); assert.deepEqual(pont, []);
+  await jours(8, 8);
+  assert.equal(acces().statut, 'verrouille'); assert.equal(acces().motif, 'echeance'); assert.equal(acces().echeance, ID);
+  assert.deepEqual(pont, ['eleve@exemple.com true']); assert.deepEqual(cloche, ['espace_ferme']);
+  /* Le passage habituel ne le rouvre pas au vu des anciens encaissements. */
+  assert.equal((await vrai.ouvrirSiPaye('l1', 'cron')).raison, 'echeance');
+  await vrai.passageAcces(async function () { throw new Error('aucun rappel attendu'); });
+  await jours(9, 9);
+  assert.equal(acces().statut, 'verrouille'); assert.equal(cloche.length, 1);
+  assert.equal((await vue())[1].carte.etat, 'a_payer'); assert.equal((await vue())[1].carte.limite, undefined);
+  await A.ouvrir(EMAILS, ID); payer('L1', 1240); await A.verifier(EMAILS, ID);
+  assert.equal(acces().statut, 'ouvert'); assert.equal(acces().motif, undefined); assert.ok(carte().suites.academy);
+  assert.deepEqual(academy, []); assert.deepEqual(pont.slice(-1), ['eleve@exemple.com false']);
+});
+test('jamais fermé : règle éteinte, « Ne pas ouvrir », à décider, contestée, EI, mode test', async function () {
+  const cas = [
+    function () { BASE._config.paiement_carte.fermeture = false; },
+    function () { BASE._config.paiement_carte.actif = false; },
+    function () { BASE._config.paiement_carte.echeancesFermees = { [ID]: { motif: 'pas_du' } }; },
+    function () { BASE._config.paiement_carte.depuis = AUJ; },
+    function () { GC.payments[1].status = 'charged_back'; },
+    function () { BASE.invoice_clients.f1.billingScope = 'ei'; },
+    function () { BASE._config.paiement_carte.modeTest = true; },
+  ];
+  for (const c of cas) { delai(); c(); await jours(0, 9); assert.equal(acces().statut, 'ouvert'); assert.equal(BASE.paiements_carte, undefined); }
+});
+test('nouvel essai : on attend ; refusé à nouveau : 7 nouveaux jours', async function () {
+  delai(); await jours(0, 6);
+  GC.payments[1].status = 'submitted'; await jours(7, 11); assert.equal(acces().statut, 'ouvert');
+  GC.payments[1].status = 'failed'; await jours(12, 19); assert.equal(acces().statut, 'ouvert'); assert.equal(carte().delai.depuis, jour(12));
+  await jours(20, 20); assert.equal(acces().statut, 'verrouille');
+});
+test('fermé puis réglé autrement, ou règle éteinte : rouvert', async function () {
+  delai(); await jours(0, 8); assert.equal(acces().statut, 'verrouille');
+  GC.payments[1].status = 'submitted'; await jours(9, 9); assert.equal(acces().statut, 'verrouille');
+  GC.payments[1].status = 'paid_out'; await jours(10, 10); assert.equal(acces().statut, 'ouvert');
+  delai(); await jours(0, 8);
+  BASE._config.paiement_carte.echeancesFermees = { [ID]: { motif: 'arrangement' } }; await jours(9, 9); assert.equal(acces().statut, 'ouvert');
+  delai(); await jours(0, 8); BASE._config.paiement_carte.fermeture = false; await jours(8, 8); assert.equal(acces().statut, 'ouvert');
+  BASE._config.paiement_carte.fermeture = true; await jours(9, 9); assert.equal(acces().statut, 'ouvert', '7 nouveaux jours');
+});
+test('rouvert par un admin : sa décision tient ; ancien accès forcé : la règle s\'applique', async function () {
+  delai(); await jours(0, 8);
+  await vrai.ouvrir({ id: 'l1', data: BASE.leads.l1 }, 'admin@exemple.com', true);
+  acces().ouvertLe = a(8, '15:00'); await jours(9, 20);
+  assert.equal(acces().statut, 'ouvert'); assert.equal((await vue())[1].carte.limite, undefined);
+  delai(); acces().manuel = true; await jours(0, 8); assert.equal(acces().statut, 'verrouille');
+  GC.payments[1].status = 'paid_out'; await jours(9, 9); assert.equal(acces().statut, 'ouvert'); assert.equal(acces().manuel, true);
+});
+test('deux échéances : la plus ancienne ferme ; réglée, la suivante a ses 7 jours', async function () {
+  delai(); GC.payments[2] = pm('PM3', -1, 'failed'); await jours(0, 8);
+  assert.equal(acces().echeance, ID); assert.equal(BASE.paiements_carte[C.idDe('PM3')], undefined);
+  GC.payments[1].status = 'paid_out'; await jours(9, 16); assert.equal(acces().statut, 'ouvert');
+  await jours(17, 17); assert.equal(acces().echeance, C.idDe('PM3'));
+});
+test('paiement abandonné après l\'annulation du nouvel essai : toujours suivi', async function () {
+  delai(); GC.payments[1].status = 'pending_submission'; await A.ouvrir(EMAILS, ID);
+  assert.equal(GC.payments[1].status, 'cancelled');
+  carte().lien.expireLe = 1; await A.passage(); assert.equal(carte().etat, 'abandonne');
+  await jours(1, 9); assert.equal(acces().statut, 'verrouille');
+});
+test('Academy ou GoCardless muet : rien ne change, puis repris le lendemain', async function () {
+  delai(); await jours(0, 7); pontKo = true; const b = await jours(8, 8);
+  assert.equal(b.erreurs, 1); assert.equal(acces().statut, 'ouvert');
+  pontKo = false; await jours(9, 9); assert.equal(acces().statut, 'verrouille');
+  pontKo = true; GC.payments[1].status = 'paid_out'; await jours(10, 10); assert.equal(acces().statut, 'verrouille');
+  pontKo = false; await jours(10, 10); assert.equal(acces().statut, 'ouvert');
+});
+test('déjà fermé pour le premier prélèvement, avant 9 h, ou deux passages le même jour', async function () {
+  delai(); BASE.leads.l1.accesPaiement = { statut: 'verrouille', depuis: 1 }; await jours(0, 9);
+  assert.equal(acces().motif, undefined); assert.deepEqual(pont, []);
+  delai(); await P.passage({ maintenant: a(0, '05:05'), alerter: null }); assert.equal(BASE.paiements_carte, undefined);
+  await jours(0, 0); assert.equal((await P.passage({ maintenant: a(0, '12:15'), alerter: null })).suivis, 0);
+});
+test('admin : la règle exige le paiement par carte allumé', async function () {
+  depart(); const f = require('../api/paiement-carte-admin.js'), post = function (b) { return route(f, { method: 'POST', body: b }); };
+  BASE._config.paiement_carte.actif = false;
+  assert.equal((await post({ action: 'fermeture', actif: true })).code, 400);
+  BASE._config.paiement_carte.actif = true;
+  assert.equal((await post({ action: 'fermeture', actif: true })).corps.reglages.fermeture, true);
+  assert.equal((await post({ action: 'fermeture', actif: false })).corps.reglages.fermeture, false);
+  assert.ok(Object.values(BASE.audit_log).some(function (x) { return x.action === 'fermeture_allumee'; }));
 });
 test('cron : clé exigée', async function () {
   depart(); const f = require('../api/paiement-carte-cron.js');

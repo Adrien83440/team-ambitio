@@ -32,6 +32,7 @@ const { admin, db } = require('./_firebaseAdmin');
 const C = require('./_paiementCarte');
 const F = require('./_espaceFinances');
 const Q = require('./_qontoLiens');
+const Fermeture = require('./_paiementCarteFermeture');
 const Echeancier = require('../echeancier-core.js');
 
 const FV = admin.firestore.FieldValue;
@@ -317,11 +318,6 @@ async function solderFacture(id, d, p) {
   });
   return true;
 }
-async function rouvrirAcademy(d) {
-  if (!d.leadId) return true;
-  const r = await require('./_accesPaiement').ouvrirSiPaye(d.leadId, 'paiement-carte');
-  return !!r.ok || ['pas_verrouille', 'lead_introuvable', 'pas_de_lead'].indexOf(r.raison) >= 0;
-}
 /* Autorisation annulée : rien ne partira plus tout seul. */
 async function controlerMandat(id, d, p) {
   const mid = p.links && p.links.mandate;
@@ -343,7 +339,7 @@ const SUITES = [
   ['compte', function (id, d) { return compter(d); }],
   ['abonnement', function (id, d, p) { return compterAbonnement(d, p); }],
   ['facture', solderFacture],
-  ['academy', function (id, d) { return rouvrirAcademy(d); }],
+  ['academy', function (id, d) { return Fermeture.apresPaiement(d.leadId); }],
   ['gocardless', function (id, d, p) { return noterGoCardless(d, p); }],
   ['mandat', controlerMandat],
   ['annonce', function (id, d) { return alerter(id, 'paye', 'l\'échéance du ' + jourFr(d.date) + ' (' + euros(d.echeanceCentimes) + (d.paye.fraisCentimes ? ' + ' + euros(d.paye.fraisCentimes) + ' de frais' : '') + ') est réglée par carte.').then(function () { return true; }); }],
@@ -443,6 +439,8 @@ async function passage() {
   }, bilan);
   await chacun(await col.where('suitesEnCours', '==', true).get(), async function (id) { bilan.suites++; await suites(id); }, bilan);
   await controleQuotidien(bilan);
+  try { bilan.espaces = await Fermeture.passage({ alerter: alerter }); }
+  catch (e) { bilan.erreurs++; console.warn('[paiement-carte] espaces', e && e.message); }
   return bilan;
 }
 

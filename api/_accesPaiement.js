@@ -9,11 +9,12 @@
 //
 // PREMIER PRÉLÈVEMENT REJETÉ : l'espace se referme. Les rejets arrivent par la
 // Cloud Function onWebhookInbox (lastPaymentFailure) : c'est le cron qui les lit,
-// aucun déploiement de functions n'est nécessaire. Les prélèvements suivants
-// restent de simples alertes, comme avant.
+// aucun déploiement de functions n'est nécessaire. Les prélèvements suivants :
+// api/_paiementCarteFermeture.js (motif 'echeance', 7 jours pour régler).
 //
 // État sur leads/{id}.accesPaiement :
-//   { statut:'verrouille'|'ouvert', depuis, ouvertLe, manuel, par, rappel, historique }
+//   { statut:'verrouille'|'ouvert', depuis, ouvertLe, manuel, par, rappel, historique,
+//     motif: 'echeance', echeance, echeanceDate, manuelAvant }   (fermé pour une échéance suivante)
 // Côté Academy : users/{email}.paiementAttendu (bridge/manage-access, action
 // « paiement »), indépendant de la date du démarrage différé.
 //
@@ -92,12 +93,12 @@ function avecHistorique(ap, prev, action, par) {
 
 /* Ferme l'espace en attendant le paiement. Academy d'abord : si le pont
    échoue, rien n'est enregistré et on le dit. */
-async function verrouiller(lead, par) {
+async function verrouiller(lead, par, plus) {
   const L = lead.data;
   const contrats = await contratsDu(lead.id, L);
   const p = await pontAcademy(emailsAcademy(L, contrats), { action: 'paiement', attendu: true });
   if (!p.ok) return { ok: false, status: 502, error: p.error };
-  const ap = avecHistorique({ statut: 'verrouille', depuis: Date.now(), ouvertLe: null, manuel: false, par: par, rappel: null }, L.accesPaiement, 'verrouille', par);
+  const ap = avecHistorique({ statut: 'verrouille', depuis: Date.now(), ouvertLe: null, manuel: false, par: par, rappel: null, ...(plus || {}) }, L.accesPaiement, plus && plus.motif ? 'verrouille_' + plus.motif : 'verrouille', par);
   await db.collection('leads').doc(lead.id).update({ accesPaiement: ap });
   return { ok: true, accesPaiement: ap, academy: p.trouve ? 'fermee' : 'pas_de_compte' };
 }
@@ -124,6 +125,8 @@ async function ouvrirSiPaye(leadId, par) {
     if (!s.exists) return { ok: false, raison: 'lead_introuvable' };
     const L = s.data() || {};
     if (!L.accesPaiement || L.accesPaiement.statut !== 'verrouille') return { ok: false, raison: 'pas_verrouille' };
+    /* Ce client a déjà payé par le passé : ce n'est pas la question. */
+    if (L.accesPaiement.motif === 'echeance') return { ok: false, raison: 'echeance' };
     const paiements = await paiementsDu(leadId, L);
     if (Core.premierRejet(paiements) || !Core.clientPaye(paiements)) return { ok: false, raison: 'pas_paye' };
     return await ouvrir({ id: leadId, data: L }, par, false);
