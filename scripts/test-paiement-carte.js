@@ -82,18 +82,19 @@ const charge = Module._load;
 Module._load = function (r) {
   if (r === './_firebaseAdmin') return { db: db, admin: { firestore: { FieldValue: FieldValue, Timestamp: Timestamp }, auth: function () { return {}; } } };
   if (r === './_accesPaiement') return Object.assign({}, charge.apply(this, arguments), { ouvrirSiPaye: async function (id) { academy.push(id); return academyRep; } });
+  if (r === './_billing-gmail') return { sendGmailWithAttachment: async function (m) { if (gmailKo) throw gmailKo; courrier.push(m); return { messageId: 'm' }; } };
   if (r === './_qonto-invoice-flow') return { markPaidAtQonto: async function (id) { qontoFactures.push(id); return { ok: true }; } };
   if (r === './_verifyFirebaseAuth') return { requireAdmin: async function (req, res) { if (role === 'admin') return { uid: 'u1', email: 'admin@exemple.com' }; res.status(403).json({ error: 'non' }); return null; } };
   return charge.apply(this, arguments);
 };
 
 /* ── Faux GoCardless et faux Qonto ── */
-let GC, QT, appels, pont = [], pontKo = false;
+let GC, QT, appels, pont = [], pontKo = false, courrier = [], gmailKo = null, espace = null;
 function rep(code, j) { return { ok: code < 400, status: code, json: async function () { return j; }, text: async function () { return JSON.stringify(j); } }; }
 global.fetch = async function (url, o) {
   const u = new URL(url), m = (o && o.method) || 'GET', c = u.pathname, corps = o && o.body && o.body[0] === '{' ? JSON.parse(o.body) : null;
   appels.push(m + ' ' + c);
-  if (/academy/.test(u.host)) { if (pontKo) return rep(503, {}); pont.push(corps.email + ' ' + corps.attendu); return rep(200, { ok: true, found: true }); }
+  if (/academy/.test(u.host)) { if (pontKo) return rep(503, {}); if (/page-paiements/.test(c)) return rep(200, Object.assign({ ok: true }, espace(corps))); pont.push(corps.email + ' ' + corps.attendu); return rep(200, { ok: true, found: true }); }
   if (/gocardless/.test(u.host)) {
     const p = c.match(/^\/payments\/([^/]+)(\/actions\/cancel)?$/);
     if (p) {
@@ -545,6 +546,80 @@ test('admin : la règle exige le paiement par carte allumé', async function () 
   assert.equal((await post({ action: 'fermeture', actif: true })).corps.reglages.fermeture, true);
   assert.equal((await post({ action: 'fermeture', actif: false })).corps.reglages.fermeture, false);
   assert.ok(Object.values(BASE.audit_log).some(function (x) { return x.action === 'fermeture_allumee'; }));
+});
+/* ── E-mail à l'élève ── */
+const E = require('../api/_paiementCarteEmail');
+const { jourOuvre } = require('../relances-core.js');
+let J = 0; while (!jourOuvre(jour(J))) J++;
+let cloches2 = [];
+function prevenir() {
+  depart(); courrier = []; gmailKo = null; pontKo = false; cloches2 = [];
+  espace = function (b) { return b.email === EMAILS[0] ? { page: '/parcours#paiements', adresses: EMAILS } : { page: '', adresses: [] }; };
+  BASE._config.paiement_carte.emailEleve = true; BASE._config.paiement_carte.emailDepuis = jour(-6);
+  BASE.leads.l1.nom = 'Camille Essai';
+}
+const midi = function (j, h) { return E.passage({ maintenant: a(j == null ? J : j, h || '10:05'), alerter: async function (id, s, t) { cloches2.push(t); } }); };
+test('e-mail : un seul par échéance, à l\'adresse du compte, sans montant', async function () {
+  prevenir(); await midi(); await midi(); await midi(J, '11:05');
+  assert.equal(courrier.length, 1);
+  const m = courrier[0];
+  assert.deepEqual([m.to, m.tokenAccount, m.fromName, m.subject], [EMAILS, 'contact', 'Adrien & Emily', 'Votre dernier prélèvement n’est pas passé']);
+  assert.match(m.bodyText, /^Bonjour Camille,/); assert.match(m.bodyHtml, /https:\/\/academy\.adrienemily\.com\/parcours#paiements/);
+  assert.doesNotMatch(m.bodyText + m.bodyHtml.replace(/<[^>]*>/g, ''), /€|\d/);
+  assert.equal(carte().email.etat, 'envoye'); assert.equal(carte().leadId, 'l1'); assert.equal(carte().historique[0].quoi, 'email_envoye');
+});
+test('e-mail : deux passages en même temps, un seul envoi', async function () {
+  prevenir(); await Promise.all([midi(), midi()]); assert.equal(courrier.length, 1);
+});
+test('e-mail : rien dans tous ces cas', async function () {
+  const K = function () { return BASE._config.paiement_carte; };
+  const cas = {
+    'éteint': function () { K().emailEleve = false; }, 'module éteint': function () { K().actif = false; },
+    'refus d\'avant l\'allumage': function () { K().emailDepuis = jour(-4); },
+    'ancien refus ouvert par un admin': function () { K().emailDepuis = AUJ; K().depuis = AUJ; K().echeancesValidees = { [ID]: { par: 'x' } }; },
+    'ne pas ouvrir': function () { K().echeancesFermees = { [ID]: { motif: 'pas_du' } }; }, 'à décider': function () { K().depuis = AUJ; },
+    'mode test, autre élève': function () { K().modeTest = true; }, 'client de l\'EI': function () { BASE.invoice_clients.f1.billingScope = 'ei'; },
+    'contesté': function () { GC.payments[1].status = 'charged_back'; }, 'nouvel essai programmé': function () { GC.payments[1].status = 'pending_submission'; },
+    'pas de bouton dans son espace': function () { espace = function () { return { page: '', adresses: [] }; }; },
+    'finances partagées avec un autre compte': function () { BASE.payments.p1.leadEmail = 'autre@exemple.com'; const e = espace; espace = function (b) { return (b.autres || []).length ? { page: '', adresses: [] } : e(b); }; },
+    'Academy muette': function () { pontKo = true; },
+  };
+  for (const c of Object.keys(cas)) { prevenir(); cas[c](); await midi(); assert.equal(courrier.length, 0, c); assert.equal(BASE.paiements_carte, undefined, c); }
+  prevenir(); await A.ouvrir(EMAILS, ID); await midi(); assert.equal(courrier.length, 0, 'il est déjà en train de payer');
+});
+test('e-mail : seulement en journée, une fois par heure, jamais dimanche ni férié', async function () {
+  prevenir();
+  for (const h of ['06:05', '19:05', '10:25']) await midi(J, h);
+  let f = 0; while (jourOuvre(jour(f))) f++;
+  await midi(f); assert.equal(courrier.length, 0); await midi(); assert.equal(courrier.length, 1);
+});
+test('e-mail : deux refus en attente, un seul message ; un refus suivant en a un autre', async function () {
+  prevenir(); GC.payments[2] = pm('PM3', -1, 'failed'); await midi(); await midi(J, '11:05');
+  assert.equal(courrier.length, 1); assert.equal(BASE.paiements_carte[C.idDe('PM3')].email.etat, 'envoye');
+  prevenir(); await midi(); GC.payments[1].status = 'paid_out'; GC.payments[2] = pm('PM3', -1, 'failed'); await midi(J, '11:05');
+  assert.equal(courrier.length, 2);
+});
+test('e-mail : refusé par Gmail, retenté 3 fois ; incertain, jamais renvoyé', async function () {
+  prevenir(); gmailKo = Object.assign(new Error('Token refresh failed'), { status: 502 });
+  for (const h of ['09:05', '10:05', '11:05', '12:05', '13:05']) await midi(J, h);
+  assert.deepEqual([carte().email.etat, carte().email.essais, cloches2.length], ['echec', 3, 1]);
+  prevenir(); gmailKo = Object.assign(new Error('x'), { status: 502 }); await midi(); gmailKo = null; await midi(J, '11:05');
+  assert.equal(courrier.length, 1); assert.equal(carte().email.etat, 'envoye');
+  for (const e of [new Error('réseau'), Object.assign(new Error('Gmail send failed (500): x'), { status: 502 })]) {
+    prevenir(); gmailKo = e; await midi(); gmailKo = null; await midi(J, '11:05');
+    assert.equal(courrier.length, 0); assert.equal(carte().email.etat, 'envoi'); assert.match(cloches2[0], /peut-être parti/);
+  }
+});
+test('admin : e-mail allumé pour les refus à venir seulement, aperçu sans envoi', async function () {
+  prevenir(); const f = require('../api/paiement-carte-admin.js'), post = function (b) { return route(f, { method: 'POST', body: b }); };
+  const K = function () { return BASE._config.paiement_carte; };
+  K().emailEleve = false; K().actif = false; assert.equal((await post({ action: 'email', actif: true })).code, 400);
+  K().actif = true; let r = (await post({ action: 'email', actif: true })).corps;
+  assert.deepEqual([r.reglages.emailEleve, r.reglages.emailDepuis], [true, AUJ]); assert.match(r.apercuEmail.texte, /^Bonjour Camille,/);
+  K().emailDepuis = jour(-6); await post({ action: 'email', actif: true }); assert.equal(K().emailDepuis, jour(-6), 'déjà allumé : la date ne bouge pas');
+  await midi(); r = (await post({ action: 'email', actif: false })).corps;
+  assert.equal(r.reglages.emailEleve, false); assert.equal(r.suivis[0].email.etat, 'envoye'); assert.equal(courrier.length, 1);
+  assert.equal((await route(f, { method: 'GET' })).corps.reglages.emailEleve, false);
 });
 test('cron : clé exigée', async function () {
   depart(); const f = require('../api/paiement-carte-cron.js');

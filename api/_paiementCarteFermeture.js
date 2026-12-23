@@ -126,6 +126,14 @@ async function candidats(cfg) {
   return Object.keys(leads);
 }
 
+/* Ce que tout suivi d'une échéance porte dans paiements_carte/{id}. */
+function identite(p, paiement, d, lead, dossier) {
+  return {
+    gcPaymentId: p.id, gcCustomerId: d.gcCustomerId || paiement.gcCustomerId || dossier.customers[0], paymentId: paiement.id, leadId: lead.id,
+    nom: d.nom || lead.data.nom || '', date: p.charge_date || '', echeanceCentimes: p.amount, majLe: Date.now(),
+  };
+}
+
 async function suivre(leadId, jour, alerter, bilan) {
   const s = await db.collection('leads').doc(leadId).get();
   const L = s.exists ? (s.data() || {}) : null;
@@ -145,10 +153,9 @@ async function suivre(leadId, jour, alerter, bilan) {
   const suivi = C.delaiSuivi(d, jour);
   const depuis = suivi ? d.delai.depuis : jour;
   const leve = ap.statut === 'ouvert' && ap.manuel === true && F.jourParis(new Date(Number(ap.ouvertLe) || 0)) >= depuis;
-  const maj = {
-    gcPaymentId: p.id, gcCustomerId: d.gcCustomerId || paiement.gcCustomerId || vu.dossier.customers[0], paymentId: paiement.id, leadId: leadId, nom: d.nom || L.nom || '', date: p.charge_date || '', echeanceCentimes: p.amount, majLe: Date.now(),
+  const maj = Object.assign(identite(p, paiement, d, { id: leadId, data: L }, vu.dossier), {
     delai: { depuis: depuis, vuLe: jour, leve: leve, fermeLe: suivi ? (d.delai.fermeLe || null) : null },
-  };
+  });
   if (!suivi) maj.alertes = { espace_ferme: null };
   await ref.set(maj, { merge: true });
   bilan.suivis++;
@@ -193,4 +200,4 @@ async function passage(o) {
   return bilan;
 }
 
-module.exports = { prelevements, apresPaiement, passage };
+module.exports = { prelevements, horlogeParis, identite, apresPaiement, passage };

@@ -14,7 +14,9 @@
 //   echeancesFermees { <id opaque>: { par, le, motif, note } } : refus d'un admin,
 //   qui l'emporte toujours, même sur un prélèvement récent ouvert d'office,
 //   fermeture (faux) : l'espace se ferme quand une échéance ouverte au paiement
-//   n'est pas réglée en 7 jours (api/_paiementCarteFermeture.js).
+//   n'est pas réglée en 7 jours (api/_paiementCarteFermeture.js),
+//   emailEleve (faux), emailDepuis : prévenir l'élève par e-mail d'un prélèvement
+//   refusé, daté de ce jour ou après (api/_paiementCarteEmail.js).
 // Données : paiements_carte/{id}, Admin SDK seul, aucune règle navigateur.
 //   id = empreinte du prélèvement GoCardless : c'est le SEUL identifiant que
 //   l'Academy reçoit.
@@ -26,7 +28,7 @@
 const crypto = require('crypto');
 const { db } = require('./_firebaseAdmin');
 
-const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {}, fermeture: false };
+const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {}, fermeture: false, emailEleve: false, emailDepuis: null };
 const JOURS_FERMETURE = 7;
 const MOTIFS = ['regle_autrement', 'arrangement', 'litige', 'pas_du', 'autre'];
 const FRAIS_MAX = 100;
@@ -37,16 +39,19 @@ const EMISES = ['validated', 'sent', 'paid'];
 function idDe(gcPaymentId) {
   return crypto.createHash('sha256').update('carte:' + gcPaymentId).digest('hex').slice(0, 32);
 }
+function jourValide(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null; }
 function normaliser(d) {
   const c = Object.assign({}, DEFAUTS, d || {});
   const f = Number(c.frais);
   return {
     actif: c.actif === true,
     fermeture: c.fermeture === true,
+    emailEleve: c.emailEleve === true,
     modeTest: c.modeTest !== false,
     frais: isFinite(f) && f >= 0 && f <= FRAIS_MAX ? Math.round(f * 100) / 100 : DEFAUTS.frais,
     testEmails: (Array.isArray(c.testEmails) ? c.testEmails : []).map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(Boolean),
-    depuis: /^\d{4}-\d{2}-\d{2}$/.test(String(c.depuis || '')) ? c.depuis : null,
+    depuis: jourValide(c.depuis),
+    emailDepuis: jourValide(c.emailDepuis),
     echeancesValidees: c.echeancesValidees && typeof c.echeancesValidees === 'object' ? c.echeancesValidees : {},
     echeancesFermees: c.echeancesFermees && typeof c.echeancesFermees === 'object' ? c.echeancesFermees : {},
   };
