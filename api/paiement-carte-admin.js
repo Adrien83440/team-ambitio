@@ -8,6 +8,7 @@
 //   POST { action }
 //     reglages  { frais, testEmails }
 //     actif     { actif }          allumer exige Qonto prêt (AMBITIO CORP)
+//     fermeture { actif }          espace fermé 7 jours après, sauf paiement
 //     mode      { production, confirmation: 'PRODUCTION' }
 //     valider   { id, valide }     ouvrir un refus ANCIEN, un par un
 //     frais     { gcPaymentId, retirer }   avant paiement, avec trace
@@ -20,6 +21,7 @@ const { requireAdmin } = require('./_verifyFirebaseAuth');
 const C = require('./_paiementCarte');
 const F = require('./_espaceFinances');
 const Q = require('./_qontoLiens');
+const Fermeture = require('./_paiementCarteFermeture');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox' ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
 const REFUSES = ['failed', 'customer_approval_denied', 'charged_back'];
@@ -52,11 +54,12 @@ async function etat() {
   const cfg = lus[0];
   return {
     ok: true, connexion: connexion,
-    reglages: { actif: cfg.actif, modeTest: cfg.modeTest, frais: cfg.frais, testEmails: cfg.testEmails, depuis: cfg.depuis },
+    reglages: { actif: cfg.actif, modeTest: cfg.modeTest, frais: cfg.frais, testEmails: cfg.testEmails, depuis: cfg.depuis, fermeture: cfg.fermeture },
     suivis: lus[2].docs.map(function (d) {
       const x = d.data() || {};
       return {
         id: d.id, nom: x.nom || '', date: x.date || '', echeance: (x.echeanceCentimes || 0) / 100, frais: ((x.paye ? x.paye.fraisCentimes : x.fraisCentimes) || 0) / 100,
+        limite: cfg.fermeture && x.delai && !x.delai.leve ? C.limiteDe(x.delai) : '', fermeLe: x.delai && x.delai.fermeLe ? F.jourParis(new Date(x.delai.fermeLe)) : '',
         etat: x.etat || '', traitement: !!x.traitement, payeLe: x.paye ? x.paye.jour : '', leadId: x.leadId || '',
         suitesEnCours: !!x.suitesEnCours, suites: Object.keys(x.suites || {}), alertes: Object.keys(x.alertes || {}).filter(function (k) { return k !== 'paye' && x.alertes[k]; }),
         reste: x.mandatAnnule ? (x.reste || null) : undefined, mandatAnnule: !!x.mandatAnnule,
@@ -69,15 +72,7 @@ async function etat() {
    de masquage : EI, dossier douteux, rejet rattrapé, repris dans un autre plan). */
 async function refus() {
   const cfg = await C.config();
-  const bruts = [];
-  for (const st of REFUSES) {
-    let apres = null;
-    do {
-      const j = await gcLire('/payments?limit=500&status=' + st + (apres ? '&after=' + encodeURIComponent(apres) : ''));
-      bruts.push.apply(bruts, j.payments || []);
-      apres = j.meta && j.meta.cursors && j.meta.cursors.after;
-    } while (apres);
-  }
+  const bruts = await Fermeture.prelevements(REFUSES);
   const mandats = {};
   const ids = bruts.map(function (p) { return p.links && p.links.mandate; }).filter(function (m, n, l) { return m && l.indexOf(m) === n; });
   for (let k = 0; k < ids.length; k += 5) {
@@ -140,6 +135,11 @@ async function agir(b, auth) {
     if (actif && !cfg.depuis) maj.depuis = F.jourParis(new Date());
     await refConfig().set(maj, { merge: true });
     await tracer(auth, actif ? 'allume' : 'eteint');
+  } else if (b.action === 'fermeture') {
+    const fermeture = b.actif === true;
+    if (fermeture && !cfg.actif) throw erreur('Allume d\'abord le paiement par carte : un élève fermé doit pouvoir régler.');
+    await refConfig().set({ fermeture: fermeture, majLe: maintenant, majPar: auth.email || auth.uid }, { merge: true });
+    await tracer(auth, fermeture ? 'fermeture_allumee' : 'fermeture_eteinte');
   } else if (b.action === 'mode') {
     const production = b.production === true;
     if (production) {

@@ -193,7 +193,7 @@ async function demarrer(lead, o) {
   if (!p.ok) return { ok: false, status: 502, error: p.error };
   /* Démarrer lève aussi le verrou « paiement » : sinon un démarrage forcé par
      un admin resterait fermé. */
-  if (L.accesPaiement && L.accesPaiement.statut === 'verrouille') {
+  if (L.accesPaiement && L.accesPaiement.statut === 'verrouille' && (L.accesPaiement.motif !== 'echeance' || o.force === true)) {
     const ouvert = await Acces.ouvrir(lead, par, o.force === true);
     if (!ouvert.ok) return { ok: false, status: 502, error: ouvert.error };
   }
@@ -324,7 +324,7 @@ async function liste() {
   const ferme = await db.collection('leads').where('accesPaiement.statut', '==', 'verrouille').get();
   ferme.forEach(function (d) {
     const L = d.data() || {}, ap = L.accesPaiement || {};
-    if (L._merged === true || Date.now() - Number(ap.depuis || 0) < 3 * 86400000) return;
+    if (L._merged === true || ap.motif === 'echeance' || Date.now() - Number(ap.depuis || 0) < 3 * 86400000) return;
     out.push({ leadId: d.id, clientId: L.coachingClientId || '', nom: nomDe(L), date: '', jours: 0, verrou: true, conditions: { ok: false, manque: [] }, bloque: true });
   });
   return out;

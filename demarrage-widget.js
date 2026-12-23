@@ -87,8 +87,9 @@
     var cadre = 'margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid rgba(217,119,6,.4);background:rgba(217,119,6,.08);font-size:12.5px;line-height:1.5;color:inherit;text-align:left';
     var h = '';
     if (ferme) {
-      h += '<div style="font-weight:800">🔒 Accès Academy fermé : paiement attendu</div>'
-        + '<div style="opacity:.8;margin-top:2px">Il s\'ouvre tout seul dès que le prélèvement est déclenché.</div>';
+      var ech = ap.motif === 'echeance';
+      h += '<div style="font-weight:800">🔒 Accès Academy fermé : ' + (ech ? 'échéance du ' + esc(C.fr(ap.echeanceDate)) + ' non réglée' : 'paiement attendu') + '</div>'
+        + '<div style="opacity:.8;margin-top:2px">' + (ech ? 'Le client voit seulement la page de paiement. L\'espace se rouvre tout seul dès que l\'échéance est réglée.' : 'Il s\'ouvre tout seul dès que le prélèvement est déclenché.') + '</div>';
       if (dr.forcer) h += '<div style="margin-top:6px">' + bouton('ouvrir', 'Ouvrir sans paiement') + '</div>';
       h += '<div style="border-top:1px solid rgba(217,119,6,.3);margin:8px 0"></div>';
     }

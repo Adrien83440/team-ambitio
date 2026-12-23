@@ -97,7 +97,7 @@ var RAISONS = {
 };
 var ALERTES = {
   montant: 'montant inattendu', double_carte: 'payé deux fois par carte', double_prelevement: 'prélevé en plus de la carte', relance_annulee: 'nouvel essai annulé', relance_partie: 'nouvel essai parti à la banque',
-  sans_facture: 'facture absente', facture_annulee: 'facture annulée', facture_a_verifier: 'facture à vérifier', mandat: 'autorisation annulée', abandon: 'paiement abandonné', absent_de_qonto: 'absent de Qonto'
+  sans_facture: 'facture absente', facture_annulee: 'facture annulée', facture_a_verifier: 'facture à vérifier', mandat: 'autorisation annulée', abandon: 'paiement abandonné', absent_de_qonto: 'absent de Qonto', espace_ferme: 'espace fermé'
 };
 
 function $(id) { return document.getElementById(id); }
@@ -151,10 +151,17 @@ function peindre() {
     + '<label for="pcEmails">Adresses de test</label><input class="pc-in" id="pcEmails" type="text" style="flex:1;min-width:240px" placeholder="prenom@exemple.com, …" value="' + esc(r.testEmails.join(', ')) + '">' + bouton('reglages', 'Enregistrer') + '</div>'
     + '<div class="pc-row">' + bouton('actif', r.actif ? 'Éteindre' : 'Allumer', ' data-v="' + (r.actif ? '0' : '1') + '"', !r.actif)
     + (r.modeTest ? '<input class="pc-in" id="pcConfirme" type="text" aria-label="Taper PRODUCTION" placeholder="PRODUCTION" style="width:140px">' + bouton('mode', 'Ouvrir à tous les élèves', ' data-v="1"') : bouton('mode', 'Revenir au mode test', ' data-v="0"')) + '</div></div>';
+  h += '<div class="pc-card"><h2>Espace de l\'élève</h2><p>' + (r.fermeture
+    ? 'Une échéance ouverte au paiement et non réglée en 7 jours ferme l\'espace, sauf la page de paiement. Il se rouvre dès qu\'elle est réglée.'
+    : 'Aujourd\'hui, seul le premier prélèvement refusé ferme l\'espace. Allumée, cette règle le ferme aussi quand une échéance ouverte au paiement n\'est pas réglée en 7 jours.')
+    + ' Les 7 jours partent du jour où l\'élève peut payer. Les échéances « Ne pas ouvrir » ou « À décider » ne ferment jamais rien.'
+    + (r.fermeture ? ' Éteindre rouvre les espaces fermés par cette règle.' : '') + '</p>'
+    + bouton('fermeture', r.fermeture ? 'Éteindre la fermeture' : 'Allumer la fermeture après 7 jours', ' data-v="' + (r.fermeture ? '0' : '1') + '"') + '</div>';
   $('pcEtat').innerHTML = h;
   peindreSuivi();
 }
 
+function delai(x) { return x.fermeLe ? '<small>Espace fermé le ' + jour(x.fermeLe) + '</small>' : (x.limite ? '<small>À régler jusqu\'au ' + jour(x.limite) + '</small>' : ''); }
 function etatSuivi(x) {
   if (x.etat === 'paye') {
     var att = x.suitesEnCours && x.suites.indexOf('facture') < 0 ? '<small>Facture à valider dans Facturation</small>' : (x.suitesEnCours ? '<small>Suites en cours</small>' : '');
@@ -162,8 +169,8 @@ function etatSuivi(x) {
   }
   if (x.traitement) return 'En cours de confirmation';
   if (x.etat === 'lien_ouvert') return 'Paiement ouvert';
-  if (x.etat === 'abandonne') return 'Non terminée, toujours due';
-  return 'Frais modifiés, pas encore payée';
+  if (x.etat === 'abandonne') return 'Non terminée, toujours due' + delai(x);
+  return 'Pas encore payée' + delai(x);
 }
 function peindreSuivi() {
   var l = S.etat.suivis, h = '';
@@ -281,6 +288,7 @@ document.addEventListener('click', function (ev) {
   if (a === 'relier') faire('/api/qonto-oauth', {}, function (j) { window.location.href = j.url; });
   else if (a === 'reglages') faire(API, { action: 'reglages', frais: $('pcFrais').value, testEmails: $('pcEmails').value.split(/[\s,;]+/) }, maj);
   else if (a === 'actif') faire(API, { action: 'actif', actif: v }, maj);
+  else if (a === 'fermeture') faire(API, { action: 'fermeture', actif: v }, maj);
   else if (a === 'mode') faire(API, { action: 'mode', production: v, confirmation: v ? $('pcConfirme').value.trim() : '' }, maj);
   else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; S.form = ''; peindreRefus(); }); }
   else if (a === 'filtre') { S.filtre = b.getAttribute('data-f'); S.form = ''; peindreRefus(); }
