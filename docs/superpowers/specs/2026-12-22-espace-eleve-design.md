@@ -67,6 +67,8 @@ Un plan par livraison.
   message neutre prévus plus haut). Le contrat signé, lui, reste visible : c'est la signature de l'élève.
 - Prélèvement payé sans facture émise : « Facture en préparation » pendant **45 jours**, puis plus rien.
 - Nouveau parcours d'abord ; l'ancien espace vidéo dans une livraison suivante.
-- Choix de l'agent : un prélèvement non abouti rattrapé par un prélèvement ponctuel n'apparaît plus ; un
+- Un prélèvement non abouti n'apparaît plus s'il est rattrapé par un prélèvement ponctuel (montant à 1 % près) ou
+  repris dans un nouvel abonnement / échéancier créé après lui, l'ancien ayant été arrêté (contrôle du 23/12/2026).
+- Choix de l'agent : un
   prélèvement remboursé compte pour son montant net ; pas de relevé de compte ; ni échéancier ni facture
   si une adresse trouvée dans ces finances appartient à un autre compte Academy.

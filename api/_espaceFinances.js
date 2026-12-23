@@ -47,22 +47,56 @@ function emise(i) { return i._archived !== true && EMISES.indexOf(i.status) >= 0
 
 /* ── Pures ─────────────────────────────────────────────────────────────── */
 
-/* Un rejet relancé par un prélèvement PONCTUEL du même montant n'est plus dû :
-   le garder compterait la somme deux fois. Même idée que findRattrapage de
+/* Un rejet relancé par un prélèvement PONCTUEL du même montant (à 1 % près : une
+   régularisation est parfois saisie à la main) n'est plus dû : le garder
+   compterait la somme deux fois. Même idée que findRattrapage de
    api/invoice-rejets.js, étendue aux relances en cours ou rejetées à leur tour
    (la dette est alors portée par la dernière). `paiements` : triés par date. */
 function sansRattrapes(paiements) {
   const pris = {};
   return paiements.filter(function (p, rang) {
     if (STATUTS[p.status] !== 'non_abouti') return true;
-    const relance = paiements.find(function (o, n) {
+    const relances = paiements.filter(function (o, n) {
       const l = o.links || {};
       return n > rang && STATUTS[o.status] && !(o.amount_refunded >= o.amount)
-        && !l.subscription && !l.instalment_schedule && !pris[o.id] && o.amount === p.amount;
+        && !l.subscription && !l.instalment_schedule && !pris[o.id]
+        && Math.abs(o.amount - p.amount) <= p.amount * 0.01;
     });
+    const relance = relances.find(function (o) { return o.amount === p.amount; }) || relances[0];
     if (relance) pris[relance.id] = true;
     return !relance;
   });
+}
+
+function planDe(p) { const l = p.links || {}; return l.subscription || l.instalment_schedule || ''; }
+
+/* Rejets REPRIS dans un nouveau plan : l'ancien a été arrêté en cours de route,
+   puis un autre abonnement ou échéancier a été créé après l'échéance rejetée :
+   c'est lui qui porte la somme. Un plan mené à son terme puis suivi d'un autre
+   est un nouvel achat : le rejet reste dû. Limite : le prélèvement ne porte pas
+   la date du rejet, donc une contestation tardive, postérieure au nouveau plan,
+   est masquée elle aussi. */
+function reprisParNouveauPlan(gc) {
+  const arretes = {}, crees = {};
+  function vivant(id, le) { if (id && le && (!crees[id] || le < crees[id])) crees[id] = le; }
+  gc.subscriptions.forEach(function (s) {
+    if (s.status === 'cancelled') arretes[s.id] = true;
+    if (s.status === 'active') vivant(s.id, s.created_at);
+  });
+  gc.instalment_schedules.forEach(function (e) {
+    if (e.status === 'cancelled') arretes[e.id] = true;
+    if (e.status === 'active' || e.status === 'pending') vivant(e.id, e.created_at);
+  });
+  gc.payments.forEach(function (p) {
+    if (p.status === 'cancelled' && p.links && p.links.instalment_schedule) arretes[p.links.instalment_schedule] = true;
+    if (STATUTS[p.status]) vivant(planDe(p), p.created_at);
+  });
+  return function (p) {
+    const plan = planDe(p);
+    return !!arretes[plan] && Object.keys(crees).some(function (id) {
+      return id !== plan && jourParis(crees[id]) >= (p.charge_date || '9999');
+    });
+  };
 }
 
 /* gc : { payments, subscriptions, instalment_schedules } de GoCardless.
@@ -74,6 +108,7 @@ function prelevementsPourEleve(gc, factures, paiements, aujourdhui) {
   const lignes = [];
 
   const tries = gc.payments.slice().sort(function (a, b) { return String(a.charge_date || '').localeCompare(String(b.charge_date || '')); });
+  const repris = reprisParNouveauPlan(gc);
   sansRattrapes(tries).forEach(function (p) {
     let statut = STATUTS[p.status];
     const montant = euros((p.amount || 0) - (p.amount_refunded || 0));
@@ -81,6 +116,7 @@ function prelevementsPourEleve(gc, factures, paiements, aujourdhui) {
     const f = parGc[p.id];
     /* Rejet réglé autrement (virement) : sa facture impayée a été marquée payée. */
     if (statut === 'non_abouti' && f && f._rejetGc && f.status === 'paid') statut = 'paye';
+    if (statut === 'non_abouti' && repris(p)) return;
     const numero = f && emise(f) ? f.number : '';
     lignes.push({
       date: p.charge_date || '', montant: montant, statut: statut, facture: numero,

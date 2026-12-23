@@ -166,6 +166,56 @@ test('rejet rattrapé par un ponctuel : disparaît ; par la mensualité suivante
   assert.deepEqual(vue(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed', sb), pm('r1', '2026-01-10', 'failed')]), [], [], '2026-12-22')), [['2026-01-10', 1200, 'non_abouti']]);
   assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed'), pm('b', '2026-01-01', 'failed')]), [], [], '2026-12-22').length, 1);
 });
+test('rejet régularisé à quelques euros près : disparaît ; à un autre montant : reste', function () {
+  const is = { amount: 47340, links: { instalment_schedule: 'IS1' } };
+  const rejet = pm('a', '2025-10-22', 'failed', is);
+  assert.deepEqual(vue(prelevementsPourEleve(gc([rejet, pm('b', '2026-01-15', 'paid_out', { amount: 47040 })]), [], [], '2026-12-22')), [['2026-01-15', 470.4, 'paye']]);
+  assert.equal(prelevementsPourEleve(gc([rejet, pm('b', '2026-01-15', 'paid_out', { amount: 46000 })]), [], [], '2026-12-22').length, 2);
+  /* À choisir, la relance exacte règle le rejet ; la voisine reste pour l'autre. */
+  const l = prelevementsPourEleve(gc([pm('a1', '2025-10-22', 'failed', is), pm('a2', '2025-10-23', 'failed', Object.assign({}, is, { amount: 47040 })),
+    pm('b1', '2026-01-10', 'paid_out', { amount: 47040 }), pm('b2', '2026-01-11', 'paid_out', { amount: 47340 })]), [], [], '2026-12-22');
+  assert.deepEqual(vue(l).map(function (x) { return x[2]; }), ['paye', 'paye']);
+});
+/* Prélèvement d'un plan : créé le `cree`, rattaché à l'abonnement SB… ou à l'échéancier IS… */
+function dePlan(id, plan, cree, date, status, plus) {
+  const links = plan.indexOf('SB') === 0 ? { subscription: plan } : { instalment_schedule: plan };
+  return pm(id, date, status, Object.assign({ created_at: cree + 'T07:00:00.000Z', links: links }, plus || {}));
+}
+function rejets(g, f) { return prelevementsPourEleve(g, f || [], [], '2026-12-22').filter(function (x) { return x.statut === 'non_abouti'; }).map(function (x) { return x.date; }); }
+const arrete = [{ id: 'SB1', status: 'cancelled', created_at: '2026-06-29T15:00:00.000Z' }];
+test('rejet repris dans un nouveau plan : disparaît', function () {
+  const vieux = [dePlan('a', 'SB1', '2026-10-29', '2026-11-02', 'paid_out'), dePlan('b', 'SB1', '2026-11-27', '2026-12-01', 'charged_back')];
+  const neuf = [dePlan('c', 'IS2', '2026-12-10', '2027-01-04', 'pending_submission')];
+  assert.deepEqual(vue(prelevementsPourEleve(gc(vieux.concat(neuf), arrete), [], [], '2026-12-22')), [['2026-11-02', 1200, 'paye'], ['2027-01-04', 1200, 'prevu']]);
+  /* Nouveau plan dont le premier prélèvement échoue aussi : une seule somme due. */
+  assert.deepEqual(rejets(gc(vieux.concat([dePlan('c', 'IS2', '2026-12-10', '2026-12-14', 'failed'), dePlan('d', 'IS2', '2026-12-10', '2027-01-14', 'cancelled')]), arrete)), ['2026-12-14']);
+  /* Échéancier que GoCardless n'a pas encore détaillé. */
+  assert.deepEqual(rejets(gc(vieux, arrete, [{ id: 'IS2', status: 'pending', created_at: '2026-12-10T07:00:00.000Z' }])), []);
+});
+test('deux replanifications de suite, dont une abandonnée', function () {
+  const l = [
+    dePlan('a', 'IS1', '2026-01-21', '2026-07-21', 'paid_out'), dePlan('b', 'IS1', '2026-01-21', '2026-08-27', 'failed'), dePlan('c', 'IS1', '2026-01-21', '2026-09-21', 'cancelled'),
+    dePlan('d', 'IS2', '2026-09-01', '2026-10-20', 'cancelled'),
+    dePlan('e', 'IS3', '2026-09-01', '2026-09-25', 'failed'), dePlan('f', 'IS3', '2026-09-01', '2026-10-20', 'cancelled'),
+  ];
+  assert.deepEqual(rejets(gc(l.slice(0, 4))), ['2026-08-27'], 'plan abandonné : rien n’est repris');
+  assert.deepEqual(rejets(gc(l.concat([dePlan('g', 'IS4', '2026-10-08', '2026-11-20', 'paid_out')]))), []);
+});
+test('rejet qui reste dû : ancien plan toujours en cours, ou aucun nouveau plan', function () {
+  const b = dePlan('b', 'SB1', '2026-11-27', '2026-12-01', 'failed');
+  const neuf = dePlan('c', 'IS2', '2026-12-10', '2027-01-04', 'pending_submission');
+  assert.deepEqual(rejets(gc([b], arrete)), ['2026-12-01']);
+  ['active', 'finished', 'paused'].forEach(function (s) { assert.deepEqual(rejets(gc([b, neuf], [{ id: 'SB1', status: s }])), ['2026-12-01'], s); });
+  /* Échéancier mené à son terme, puis nouvel achat. */
+  assert.deepEqual(rejets(gc([dePlan('b', 'IS1', '2026-01-01', '2026-03-01', 'failed'), dePlan('b2', 'IS1', '2026-01-01', '2026-04-01', 'paid_out'), neuf])), ['2026-03-01']);
+  /* Plan créé AVANT l'échéance rejetée : il ne la reprend pas. */
+  assert.deepEqual(rejets(gc([b, dePlan('c', 'IS2', '2026-11-28', '2027-01-04', 'pending_submission')], arrete)), ['2026-12-01']);
+});
+test('rejet d’un plan arrêté mais réglé par virement : reste affiché payé', function () {
+  const f = [{ id: 'i', gcPaymentId: 'b', status: 'paid', number: 'F1', _rejetGc: { etat: 'actif' } }];
+  const l = prelevementsPourEleve(gc([dePlan('b', 'SB1', '2026-11-27', '2026-12-01', 'failed'), dePlan('c', 'IS2', '2026-12-10', '2027-01-04', 'pending_submission')], arrete), f, [], '2026-12-22');
+  assert.deepEqual(vue(l), [['2026-12-01', 1200, 'paye'], ['2027-01-04', 1200, 'prevu']]);
+});
 test('rejet réglé autrement : la facture impayée marquée payée fait foi', function () {
   const f = [{ id: 'i', gcPaymentId: 'a', status: 'paid', number: 'F1', _rejetGc: { etat: 'actif' } }];
   assert.equal(prelevementsPourEleve(gc([pm('a', '2026-01-01', 'failed')]), f, [], '2026-12-22')[0].statut, 'paye');
