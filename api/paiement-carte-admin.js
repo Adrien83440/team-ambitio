@@ -95,6 +95,7 @@ async function refus() {
     g.refus.push({ p: p, mandat: m.status || '' });
   });
   const cles = Object.keys(groupes), lignes = [];
+  cles.forEach(function (c, n) { groupes[c].n = n; });
   async function traiter(g) {
     let vu = null, raison = '';
     if (!g.email) raison = 'inconnu_de_team';
@@ -112,7 +113,7 @@ async function refus() {
       lignes.push({
         id: C.idDe(p.id), gcPaymentId: p.id, nom: g.nom, leadId: g.leadId, date: p.charge_date || '', montant: Number(p.amount) / 100,
         frais: C.fraisDe(cfg, doc), fraisRetires: !!(doc && doc.fraisRetires), mandat: r.mandat,
-        payable: !!l && !regle, regle: regle, validee: !!cfg.echeancesValidees[C.idDe(p.id)], recente: !!cfg.depuis && (p.charge_date || '') >= cfg.depuis,
+        client: g.n, payable: !!l && !regle, regle: regle, ouverte: cfg.echeancesValidees[C.idDe(p.id)] || null, fermee: cfg.echeancesFermees[C.idDe(p.id)] || null, recente: !!cfg.depuis && (p.charge_date || '') >= cfg.depuis,
         raison: regle || l ? '' : (p.status === 'charged_back' ? 'contestation' : (raison || 'deja_reglee_autrement')),
       });
     });
@@ -151,11 +152,29 @@ async function agir(b, auth) {
     if (production && cfg.modeTest) maj.depuis = F.jourParis(new Date());
     await refConfig().set(maj, { merge: true });
     await tracer(auth, production ? 'production' : 'mode_test');
-  } else if (b.action === 'valider') {
-    if (!/^[0-9a-f]{32}$/.test(String(b.id || ''))) throw erreur('Échéance inconnue.');
-    const v = {}; v[b.id] = b.valide === true ? { par: auth.email || auth.uid, le: maintenant } : null;
-    await refConfig().set({ echeancesValidees: v }, { merge: true });
-    await tracer(auth, b.valide === true ? 'echeance_validee' : 'echeance_retiree', { echeance: b.id });
+  } else if (b.action === 'decider') {
+    /* La réponse de l'admin pour une ou plusieurs échéances du même client :
+       ouvrir, fermer (avec un motif) ou à décider. L'une efface l'autre. */
+    const ids = Array.isArray(b.ids) ? b.ids.filter(function (x, n, l) { return l.indexOf(x) === n; }) : [];
+    if (!ids.length || ids.length > 100 || ids.some(function (x) { return !/^[0-9a-f]{32}$/.test(String(x)); })) throw erreur('Échéance inconnue.');
+    if (['ouvrir', 'fermer', 'attente'].indexOf(b.choix) < 0) throw erreur('Réponse inconnue.');
+    const note = String(b.note || '').trim().slice(0, 300);
+    if (b.choix === 'fermer' && C.MOTIFS.indexOf(b.motif) < 0) throw erreur('Choisis un motif.');
+    if (b.choix === 'fermer' && b.motif === 'autre' && !note) throw erreur('Précise le motif en quelques mots.');
+    if (b.choix !== 'ouvrir') {
+      const docs = await Promise.all(ids.map(function (x) { return db.collection('paiements_carte').doc(x).get(); }));
+      docs.forEach(function (s) {
+        const d = s.exists ? (s.data() || {}) : {};
+        if (!d.paye && (d.traitement || Number(d.verrou) > Date.now() || C.lienValide(d, Date.now()))) throw erreur('Un paiement est ouvert chez l\'élève. Réessaie quand il sera terminé ou expiré (2 h au plus).');
+      });
+    }
+    const signe = { par: auth.email || auth.uid, le: maintenant }, ouvertes = {}, fermees = {};
+    ids.forEach(function (x) {
+      ouvertes[x] = b.choix === 'ouvrir' ? signe : null;
+      fermees[x] = b.choix === 'fermer' ? Object.assign({ motif: b.motif, note: note }, signe) : null;
+    });
+    await refConfig().set({ echeancesValidees: ouvertes, echeancesFermees: fermees }, { merge: true });
+    await tracer(auth, 'decision_' + b.choix, { echeances: ids, motif: b.choix === 'fermer' ? b.motif : null, note: b.choix === 'fermer' ? note : null });
   } else if (b.action === 'frais') {
     const pid = String(b.gcPaymentId || '');
     if (!/^PM[0-9A-Z]{1,40}$/i.test(pid)) throw erreur('Prélèvement inconnu.');
@@ -189,7 +208,7 @@ module.exports = async function (req, res) {
     if (req.method === 'POST') {
       const b = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
       await agir(b, auth);
-      res.status(200).json(b.action === 'valider' || b.action === 'frais' ? { ok: true } : await etat());
+      res.status(200).json(b.action === 'decider' || b.action === 'frais' ? { ok: true } : await etat());
       return;
     }
     if (req.method !== 'GET') { res.status(405).json({ ok: false, error: 'GET ou POST' }); return; }

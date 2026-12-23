@@ -12,7 +12,7 @@
 <style>
 /* ═══════════════════════════════════════════════════════════════════════
    admin-paiement-carte.html — Échéance refusée réglée par carte (23/12/2026)
-   Réglages, connexion Qonto, refus existants à ouvrir un par un, suivi.
+   Réglages, connexion Qonto, décision par client ou par échéance refusée, suivi.
    Données : api/paiement-carte-admin.js. Règles : api/_paiementCarte.js.
    ═══════════════════════════════════════════════════════════════════════ */
 .pc{padding:20px 26px 80px;max-width:1180px;margin:0 auto}
@@ -38,11 +38,27 @@
 .pc-table td{padding:8px;border-bottom:1px solid var(--border);vertical-align:top}
 .pc-table small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
 .pc-table .n{text-align:right;white-space:nowrap}
+/* Décisions : un bloc par client, une ligne par échéance */
+.pc-filtres{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.pc-act.on{border-color:#2563eb;box-shadow:inset 0 0 0 1px #2563eb}
+.pc-client{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-top:12px}
+.pc-tete{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.pc-tete b{font-size:14px}
+.pc-tete a,.pc-table a{color:var(--text);text-underline-offset:3px}
+.pc-tete small,.pc-lig small{display:block;color:var(--muted);font-size:12px;margin-top:2px;line-height:1.45;overflow-wrap:anywhere}
+.pc-btns{display:flex;gap:6px;flex-wrap:wrap}
+.pc-lig{display:grid;grid-template-columns:120px 190px minmax(150px,1fr) auto;gap:8px 14px;align-items:center;border-top:1px solid var(--border);padding:10px 0;margin-top:10px;font-size:13px}
+.pc-lig + .pc-lig{margin-top:0}
+.pc-etat{font-weight:700}
+.pc-etat.oui{color:#22c55e}
+.pc-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg3);border-radius:10px;padding:10px;margin:10px 0}
+.pc-form .pc-in{background:var(--bg2)}
+.pc-form input{flex:1;min-width:200px}
 .pc-alerte{color:#f59e0b;font-weight:700}
 .pc-locked{padding:80px 20px;text-align:center;color:var(--muted);font-size:14px}
-.pc-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9999;max-width:90vw}
+.pc-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--bg3);color:var(--text);border:1px solid var(--border2);box-shadow:0 8px 24px rgba(0,0,0,.35);padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9999;max-width:90vw}
 .pc-toast.show{opacity:1}
-@media(max-width:900px){.pc{padding:16px 12px 70px}.pc-pills{margin-left:0}}
+@media(max-width:900px){.pc{padding:16px 12px 70px}.pc-pills{margin-left:0}.pc-lig{grid-template-columns:1fr 1fr}.pc-lig > :nth-child(n+3){grid-column:1 / -1}}
 </style>
 </head>
 <body>
@@ -53,9 +69,9 @@
   </header>
   <div id="pcEtat"></div>
   <div class="pc-card"><h2>Prélèvements refusés</h2>
-    <p>Tels que chaque élève les verrait. Un refus d'avant l'ouverture reste caché tant que tu ne l'as pas ouvert ici. La lecture prend jusqu'à une minute et ne change rien.</p>
+    <p>Pour chaque client, ou échéance par échéance, dis si l'élève peut la régler par carte. Tes réponses sont gardées et modifiables. Sans réponse, un refus d'avant l'ouverture reste caché. La lecture prend jusqu'à une minute.</p>
     <button class="pc-act" type="button" data-action="refus">Lire les refus</button>
-    <div class="pc-scroll" id="pcRefus"></div></div>
+    <div id="pcRefus"></div></div>
   <div class="pc-card"><h2>Suivi</h2><div class="pc-scroll" id="pcSuivi"></div></div>
 </main>
 <div class="pc-locked" id="lockedView" style="display:none">Module réservé aux administrateurs.</div>
@@ -66,7 +82,11 @@
 (function () {
 'use strict';
 
-var S = { etat: null, refus: null, occupe: false };
+var S = { etat: null, refus: null, occupe: false, filtre: 'attente', form: '' };
+var MOTIFS = {
+  regle_autrement: 'Déjà réglé autrement', arrangement: 'Arrangement en cours', litige: 'Litige ou recouvrement', pas_du: 'N\'est pas dû', autre: 'Autre'
+};
+var FILTRES = { attente: 'À décider', ouvert: 'Ouverts', ferme: 'Non ouverts', part: 'Traités à part', tous: 'Tous' };
 var RETOURS = {
   ok: 'Qonto est relié.', refuse: 'Autorisation refusée chez Qonto.', lien_expire: 'La demande a expiré. Recommence.',
   mauvais_titulaire: 'Ce compte Qonto n\'est pas celui d\'AMBITIO CORP : rien n\'a été relié.', mauvais_compte: 'Les paiements n\'arriveraient pas sur le bon compte : rien n\'a été relié.', erreur: 'Qonto n\'a pas pu être relié.'
@@ -159,22 +179,97 @@ function peindreSuivi() {
   $('pcSuivi').innerHTML = h + '</tbody></table>';
 }
 
+/* La réponse en vigueur pour une échéance. Une fermeture l'emporte sur tout. */
+function decision(x) {
+  if (x.regle || !x.payable) return 'part';
+  if (x.fermee) return 'ferme';
+  return x.ouverte || x.recente ? 'ouvert' : 'attente';
+}
+function somme(l) { return l.reduce(function (t, x) { return t + x.montant; }, 0); }
+function nb(n) { return n + ' échéance' + (n > 1 ? 's' : ''); }
+function leJour(d) {
+  var t = new Date(d && d.le);
+  return isNaN(t) ? '' : ' le ' + t.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' });
+}
+/* Boutons d'une cible : « c3 » = tout le client 3, « l12 » = la ligne 12. */
+function reponses(cible, etats, tout) {
+  var d = ' data-c="' + cible + '"', h = '';
+  function autre(k) { return etats.some(function (e) { return e !== k; }); }
+  if (autre('ouvert')) h += bouton('ouvrir', tout ? 'Tout ouvrir' : 'Ouvrir', d, true);
+  if (autre('ferme')) h += bouton('fermer', tout ? 'Tout refuser' : 'Ne pas ouvrir', d);
+  return h;
+}
+function formulaire(cible) {
+  if (S.form !== cible) return '';
+  return '<div class="pc-form"><label for="pcMotif">Pourquoi ne pas ouvrir ?</label><select class="pc-in" id="pcMotif"><option value="">Choisir un motif</option>'
+    + Object.keys(MOTIFS).map(function (k) { return '<option value="' + k + '">' + esc(MOTIFS[k]) + '</option>'; }).join('')
+    + '</select><input class="pc-in" id="pcNote" type="text" maxlength="300" aria-label="Note" placeholder="Note pour toi (facultatif)">'
+    + bouton('fermer-ok', 'Enregistrer', ' data-c="' + cible + '"', true) + bouton('fermer-non', 'Annuler') + '</div>';
+}
+function ligneRefus(x, n) {
+  var e = decision(x), txt, act = '';
+  if (x.regle) txt = '<span class="pc-etat oui">Réglé par carte</span>';
+  else if (e === 'part') txt = '<small>' + esc(RAISONS[x.raison] || x.raison) + '</small>';
+  else {
+    if (e === 'ouvert') txt = '<span class="pc-etat oui">Ouvert</span><small>' + (x.ouverte ? 'Ta réponse' + leJour(x.ouverte) : 'D\'office : refusé depuis l\'ouverture') + '</small>';
+    else if (e === 'ferme') txt = '<span class="pc-etat">Non ouvert</span><small>' + esc(MOTIFS[x.fermee.motif] || 'Sans motif') + leJour(x.fermee) + (x.fermee.note ? '<br>' + esc(x.fermee.note) : '') + '</small>';
+    else txt = '<span class="pc-etat pc-alerte">À décider</span>';
+    act = reponses('l' + n, [e], false)
+      + (x.ouverte || x.fermee ? bouton('attente', x.recente ? 'Effacer ma réponse' : 'Remettre à décider', ' data-c="l' + n + '"') : '')
+      + (e === 'ferme' ? '' : bouton('frais', x.fraisRetires ? 'Remettre les frais' : 'Retirer les frais', ' data-n="' + n + '"'));
+  }
+  return '<div class="pc-lig"><div>' + jour(x.date) + '</div><div><b>' + euro(x.montant) + '</b>'
+    + (e === 'part' || e === 'ferme' ? '' : '<small>' + (x.frais ? '+ ' + euro(x.frais) + ' de frais = ' + euro(x.montant + x.frais) : 'Sans frais') + '</small>')
+    + '</div><div>' + txt + '</div><div class="pc-btns">' + act + '</div></div>' + formulaire('l' + n);
+}
 function peindreRefus() {
-  var l = S.refus, h = '';
+  var l = S.refus, h = '', clients = [], par = {};
   if (!l.length) { $('pcRefus').innerHTML = '<p style="margin-top:10px">Aucun prélèvement refusé.</p>'; return; }
-  h = '<table class="pc-table" style="margin-top:10px"><thead><tr><th>Client</th><th>Prélèvement du</th><th class="n">Échéance</th><th class="n">Frais</th><th class="n">Total</th><th>Autorisation</th><th>Élève</th></tr></thead><tbody>';
-  l.forEach(function (x, n) {
-    var act;
-    if (x.regle) act = 'Réglé par carte';
-    else if (!x.payable) act = '<small>' + esc(RAISONS[x.raison] || x.raison) + '</small>';
-    else {
-      act = (x.recente ? 'Ouvert d\'office' : bouton('valider', x.validee ? 'Refermer' : 'Ouvrir à l\'élève', ' data-n="' + n + '"', !x.validee)) + ' '
-        + bouton('frais', x.fraisRetires ? 'Remettre les frais' : 'Retirer les frais', ' data-n="' + n + '"');
-    }
-    h += '<tr><td>' + nom(x) + '</td><td>' + jour(x.date) + '</td><td class="n">' + euro(x.montant) + '</td><td class="n">' + (x.payable ? euro(x.frais) : '—') + '</td><td class="n">' + (x.payable ? '<b>' + euro(x.montant + x.frais) + '</b>' : '—') + '</td><td>'
-      + (x.mandat === 'active' ? 'Active' : '<span class="pc-alerte">' + (x.mandat === 'cancelled' ? 'Annulée' : esc(x.mandat || 'Inconnue')) + '</span>') + '</td><td>' + act + '</td></tr>';
+  h = '<div class="pc-filtres" role="group" aria-label="Filtrer">';
+  Object.keys(FILTRES).forEach(function (k) {
+    var q = k === 'tous' ? l : l.filter(function (x) { return decision(x) === k; });
+    h += '<button class="pc-act' + (S.filtre === k ? ' on' : '') + '" type="button" data-action="filtre" data-f="' + k + '" aria-pressed="' + (S.filtre === k) + '">' + FILTRES[k] + ' · ' + q.length + '</button>';
   });
-  $('pcRefus').innerHTML = h + '</tbody></table>';
+  h += '</div>';
+  l.forEach(function (x, n) {
+    if (S.filtre !== 'tous' && decision(x) !== S.filtre) return;
+    if (!par[x.client]) { par[x.client] = []; clients.push(x.client); }
+    par[x.client].push(n);
+  });
+  if (!clients.length) h += '<p style="margin-top:12px">' + (S.filtre === 'attente' ? 'Tu as répondu à tout.' : 'Aucune échéance ici.') + '</p>';
+  clients.forEach(function (c) {
+    var ns = par[c], lignes = ns.map(function (n) { return l[n]; });
+    var dec = lignes.filter(function (x) { return decision(x) !== 'part'; });
+    var vises = dec.filter(function (x) { return decision(x) === groupe(); });
+    var coupe = dec.some(function (x) { return x.mandat !== 'active'; });
+    h += '<div class="pc-client"><div class="pc-tete"><div><b>' + nom(lignes[0]) + '</b><small>' + nb(lignes.length) + ', ' + euro(somme(lignes)) + ' hors frais'
+      + (coupe ? ' · <span class="pc-alerte">Autorisation de prélèvement plus active</span>' : '') + '</small></div>'
+      + (vises.length > 1 ? '<div class="pc-btns">' + reponses('c' + c, vises.map(decision), true) + '</div>' : '') + '</div>'
+      + formulaire('c' + c) + ns.map(function (n) { return ligneRefus(l[n], n); }).join('') + '</div>';
+  });
+  $('pcRefus').innerHTML = h;
+  boutons();
+}
+/* Une réponse pour tout un client ne revient jamais sur une réponse déjà donnée :
+   sous « Tous », elle ne vise que les échéances encore à décider. */
+function groupe() { return S.filtre === 'tous' ? 'attente' : S.filtre; }
+function visees(cible) {
+  var n = Number(cible.slice(1));
+  if (cible.charAt(0) === 'l') return [S.refus[n]];
+  return S.refus.filter(function (x) { return x.client === n && decision(x) === groupe(); });
+}
+function decider(cible, choix, motif, note) {
+  var l = visees(cible), corps = { action: 'decider', ids: l.map(function (x) { return x.id; }), choix: choix };
+  if (choix === 'fermer') { corps.motif = motif; corps.note = note; }
+  faire('/api/paiement-carte-admin', corps, function () {
+    var le = new Date().toISOString();
+    l.forEach(function (x) {
+      x.ouverte = choix === 'ouvrir' ? { le: le } : null;
+      x.fermee = choix === 'fermer' ? { le: le, motif: motif, note: note } : null;
+    });
+    S.form = ''; peindreRefus();
+    toast((l[0].nom ? l[0].nom + ' : ' : '') + nb(l.length) + (choix === 'ouvrir' ? ' à ouvrir.' : (choix === 'fermer' ? ' non ouverte' + (l.length > 1 ? 's' : '') + '.' : ' à décider.')) + (choix === 'ouvrir' && !S.etat.reglages.actif ? ' Rien n\'est visible tant que le module est éteint.' : ''));
+  });
 }
 
 document.addEventListener('click', function (ev) {
@@ -187,8 +282,16 @@ document.addEventListener('click', function (ev) {
   else if (a === 'reglages') faire(API, { action: 'reglages', frais: $('pcFrais').value, testEmails: $('pcEmails').value.split(/[\s,;]+/) }, maj);
   else if (a === 'actif') faire(API, { action: 'actif', actif: v }, maj);
   else if (a === 'mode') faire(API, { action: 'mode', production: v, confirmation: v ? $('pcConfirme').value.trim() : '' }, maj);
-  else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; peindreRefus(); }); }
-  else if (a === 'valider') faire(API, { action: 'valider', id: x.id, valide: !x.validee }, function () { x.validee = !x.validee; peindreRefus(); });
+  else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; S.form = ''; peindreRefus(); }); }
+  else if (a === 'filtre') { S.filtre = b.getAttribute('data-f'); S.form = ''; peindreRefus(); }
+  else if (a === 'ouvrir' || a === 'attente') decider(b.getAttribute('data-c'), a);
+  else if (a === 'fermer') { S.form = b.getAttribute('data-c'); peindreRefus(); $('pcMotif').focus(); }
+  else if (a === 'fermer-non') { S.form = ''; peindreRefus(); }
+  else if (a === 'fermer-ok') {
+    if (!$('pcMotif').value) { toast('Choisis un motif.'); return; }
+    if ($('pcMotif').value === 'autre' && !$('pcNote').value.trim()) { toast('Précise le motif en quelques mots.'); return; }
+    decider(b.getAttribute('data-c'), 'fermer', $('pcMotif').value, $('pcNote').value.trim());
+  }
   else if (a === 'frais') faire(API, { action: 'frais', gcPaymentId: x.gcPaymentId, retirer: !x.fraisRetires }, function () {
     x.fraisRetires = !x.fraisRetires; x.frais = x.fraisRetires ? 0 : S.etat.reglages.frais; peindreRefus();
   });
