@@ -33,6 +33,7 @@ const C = require('./_paiementCarte');
 const F = require('./_espaceFinances');
 const Q = require('./_qontoLiens');
 const Fermeture = require('./_paiementCarteFermeture');
+const Email = require('./_paiementCarteEmail');
 const Echeancier = require('../echeancier-core.js');
 
 const FV = admin.firestore.FieldValue;
@@ -441,6 +442,8 @@ async function passage() {
   await controleQuotidien(bilan);
   try { bilan.espaces = await Fermeture.passage({ alerter: alerter }); }
   catch (e) { bilan.erreurs++; console.warn('[paiement-carte] espaces', e && e.message); }
+  try { bilan.emails = await Email.passage({ alerter: alerter }); }
+  catch (e) { bilan.erreurs++; console.warn('[paiement-carte] e-mails', e && e.message); }
   return bilan;
 }
 

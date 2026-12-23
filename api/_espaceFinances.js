@@ -294,6 +294,10 @@ async function lignesCarte(emails, sansReglage) {
 
 /* ── Réponses ──────────────────────────────────────────────────────────── */
 
+function autresAdresses(r, emails) {
+  return uniq(r.fiches.map(function (f) { return norm(f.email); }).concat(r.paiements.map(function (p) { return norm(p.leadEmail); })))
+    .filter(function (e) { return emails.indexOf(e) < 0; });
+}
 async function finances(emails) {
   const r = await dossierDe(emails);
   const out = { ok: true, etat: r.etat, prelevements: [], echeancierIndisponible: false, factures: [], contrats: contratsPourEleve(r.contrats), autresAdresses: [] };
@@ -304,9 +308,7 @@ async function finances(emails) {
   out.factures = facturesPourEleve(r.factures);
   /* Serveur à serveur : l'Academy masque tout si l'une d'elles est un AUTRE
      compte élève (la règle « croiser » du contrôle à blanc). */
-  out.autresAdresses = uniq(r.fiches.map(function (f) { return norm(f.email); })
-    .concat(r.paiements.map(function (p) { return norm(p.leadEmail); })))
-    .filter(function (e) { return emails.indexOf(e) < 0; });
+  out.autresAdresses = autresAdresses(r, emails);
   try {
     out.prelevements = (await lignesDe(r, emails)).map(function (l) { delete l._gc; return l; });
   } catch (e) {
@@ -340,4 +342,4 @@ async function contratPdf(emails, id) {
   return b64 ? { nom: 'contrat-signe', contenu: Buffer.from(b64, 'base64') } : null;
 }
 
-module.exports = { lignesCarte, lireGoCardless, jourParis, finances, facturePdf, contratPdf, prelevementsPourEleve, facturesPourEleve };
+module.exports = { lignesCarte, autresAdresses, lireGoCardless, jourParis, finances, facturePdf, contratPdf, prelevementsPourEleve, facturesPourEleve };

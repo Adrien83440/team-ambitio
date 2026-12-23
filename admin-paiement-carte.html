@@ -54,6 +54,7 @@
 .pc-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg3);border-radius:10px;padding:10px;margin:10px 0}
 .pc-form .pc-in{background:var(--bg2)}
 .pc-form input{flex:1;min-width:200px}
+.pc-apercu{display:block;width:100%;max-width:640px;height:470px;border:1px solid var(--border);border-radius:12px;background:#EFF2F9}
 .pc-alerte{color:#f59e0b;font-weight:700}
 .pc-locked{padding:80px 20px;text-align:center;color:var(--muted);font-size:14px}
 .pc-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--bg3);color:var(--text);border:1px solid var(--border2);box-shadow:0 8px 24px rgba(0,0,0,.35);padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9999;max-width:90vw}
@@ -82,7 +83,7 @@
 (function () {
 'use strict';
 
-var S = { etat: null, refus: null, occupe: false, filtre: 'attente', form: '' };
+var S = { etat: null, refus: null, occupe: false, filtre: 'attente', form: '', apercu: false };
 var MOTIFS = {
   regle_autrement: 'Déjà réglé autrement', arrangement: 'Arrangement en cours', litige: 'Litige ou recouvrement', pas_du: 'N\'est pas dû', autre: 'Autre'
 };
@@ -97,7 +98,7 @@ var RAISONS = {
 };
 var ALERTES = {
   montant: 'montant inattendu', double_carte: 'payé deux fois par carte', double_prelevement: 'prélevé en plus de la carte', relance_annulee: 'nouvel essai annulé', relance_partie: 'nouvel essai parti à la banque',
-  sans_facture: 'facture absente', facture_annulee: 'facture annulée', facture_a_verifier: 'facture à vérifier', mandat: 'autorisation annulée', abandon: 'paiement abandonné', absent_de_qonto: 'absent de Qonto', espace_ferme: 'espace fermé'
+  sans_facture: 'facture absente', facture_annulee: 'facture annulée', facture_a_verifier: 'facture à vérifier', mandat: 'autorisation annulée', abandon: 'paiement abandonné', absent_de_qonto: 'absent de Qonto', espace_ferme: 'espace fermé', email: 'e-mail à l\'élève à vérifier'
 };
 
 function $(id) { return document.getElementById(id); }
@@ -155,13 +156,25 @@ function peindre() {
     ? 'Une échéance ouverte au paiement et non réglée en 7 jours ferme l\'espace, sauf la page de paiement. Il se rouvre dès qu\'elle est réglée.'
     : 'Aujourd\'hui, seul le premier prélèvement refusé ferme l\'espace. Allumée, cette règle le ferme aussi quand une échéance ouverte au paiement n\'est pas réglée en 7 jours.')
     + ' Les 7 jours partent du jour où l\'élève peut payer. Les échéances « Ne pas ouvrir » ou « À décider » ne ferment jamais rien.'
-    + (r.fermeture ? ' Éteindre rouvre les espaces fermés par cette règle.' : '') + '</p>'
+    + (r.fermeture ? ' Éteindre rouvre les espaces fermés par cette règle.' : '')
+    + (r.emailEleve ? '' : ' <span class="pc-alerte">L\'e-mail à l\'élève est éteint : rien ne le prévient avant la fermeture, sauf son espace.</span>') + '</p>'
     + bouton('fermeture', r.fermeture ? 'Éteindre la fermeture' : 'Allumer la fermeture après 7 jours', ' data-v="' + (r.fermeture ? '0' : '1') + '"') + '</div>';
+  h += '<div class="pc-card"><h2>E-mail à l\'élève</h2><p>' + (r.emailEleve
+    ? 'Un e-mail part à chaque prélèvement refusé depuis le ' + jour(r.emailDepuis) + (r.modeTest ? ', aux adresses de test seulement' : '') + '.'
+    : 'Éteint : l\'élève n\'est pas prévenu. Allumé, un e-mail part à chaque nouveau prélèvement refusé.')
+    + ' Un seul par échéance, sans montant, entre 9 h et 19 h, ni dimanche ni jour férié, et seulement si l\'élève a le bouton dans son espace. Les refus d\'avant l\'allumage n\'en déclenchent pas.</p>'
+    + '<div class="pc-btns">' + bouton('email', r.emailEleve ? 'Éteindre l\'e-mail' : 'Allumer l\'e-mail', ' data-v="' + (r.emailEleve ? '0' : '1') + '"') + bouton('apercu', S.apercu ? 'Masquer l\'e-mail' : 'Voir l\'e-mail') + '</div>'
+    + (S.apercu ? '<p style="margin-top:12px">Objet : <b>' + esc(S.etat.apercuEmail.objet) + '</b></p><iframe class="pc-apercu" title="Aperçu de l\'e-mail" sandbox="" srcdoc="' + esc(S.etat.apercuEmail.html) + '"></iframe>' : '') + '</div>';
   $('pcEtat').innerHTML = h;
   peindreSuivi();
 }
 
 function delai(x) { return x.fermeLe ? '<small>Espace fermé le ' + jour(x.fermeLe) + '</small>' : (x.limite ? '<small>À régler jusqu\'au ' + jour(x.limite) + '</small>' : ''); }
+function courrier(x) {
+  if (!x.email) return x.etat || !(x.limite || x.fermeLe) ? '' : '<small>Pas prévenu par e-mail</small>';
+  if (x.email.etat === 'envoye') return '<small>E-mail envoyé le ' + jour(x.email.le) + '</small>';
+  return '<small>' + (x.email.etat === 'echec' ? 'E-mail pas encore parti' : 'E-mail du ' + jour(x.email.le) + ' : envoi à vérifier') + '</small>';
+}
 function etatSuivi(x) {
   if (x.etat === 'paye') {
     var att = x.suitesEnCours && x.suites.indexOf('facture') < 0 ? '<small>Facture à valider dans Facturation</small>' : (x.suitesEnCours ? '<small>Suites en cours</small>' : '');
@@ -180,7 +193,7 @@ function peindreSuivi() {
     var a = x.alertes.map(function (k) { return ALERTES[k] || k; });
     var reste = '';
     if (x.mandatAnnule) reste = x.reste ? x.reste.map(function (e) { return jour(e.date) + ' : ' + euro(e.montant); }).join('<br>') : 'Échéances restantes à établir à la main';
-    h += '<tr><td>' + nom(x) + '</td><td>' + jour(x.date) + '</td><td class="n">' + euro(x.echeance) + '</td><td class="n">' + euro(x.frais) + '</td><td>' + etatSuivi(x) + '</td><td>'
+    h += '<tr><td>' + nom(x) + '</td><td>' + jour(x.date) + '</td><td class="n">' + euro(x.echeance) + '</td><td class="n">' + euro(x.frais) + '</td><td>' + etatSuivi(x) + courrier(x) + '</td><td>'
       + (a.length ? '<span class="pc-alerte">' + esc(a.join(', ')) + '</span>' : '') + (reste ? '<small>Reste à remettre en place :<br>' + reste + '</small>' : '') + '</td></tr>';
   });
   $('pcSuivi').innerHTML = h + '</tbody></table>';
@@ -289,6 +302,8 @@ document.addEventListener('click', function (ev) {
   else if (a === 'reglages') faire(API, { action: 'reglages', frais: $('pcFrais').value, testEmails: $('pcEmails').value.split(/[\s,;]+/) }, maj);
   else if (a === 'actif') faire(API, { action: 'actif', actif: v }, maj);
   else if (a === 'fermeture') faire(API, { action: 'fermeture', actif: v }, maj);
+  else if (a === 'email') faire(API, { action: 'email', actif: v }, maj);
+  else if (a === 'apercu') { S.apercu = !S.apercu; peindre(); }
   else if (a === 'mode') faire(API, { action: 'mode', production: v, confirmation: v ? $('pcConfirme').value.trim() : '' }, maj);
   else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; S.form = ''; peindreRefus(); }); }
   else if (a === 'filtre') { S.filtre = b.getAttribute('data-f'); S.form = ''; peindreRefus(); }

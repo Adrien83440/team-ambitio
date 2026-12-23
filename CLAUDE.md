@@ -393,7 +393,10 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   (`_config/paiement_carte`, éteint et en mode test par défaut), cron `api/paiement-carte-cron.js`. GoCardless reste « failed », Team fait foi.
   Fermeture de l'espace : premier prélèvement rejeté → aussitôt (`api/_accesPaiement.js`) ; échéances suivantes → après 7 jours pleins où
   l'élève pouvait payer (`api/_paiementCarteFermeture.js`, `fermeture` faux par défaut, `leads.accesPaiement.motif: 'echeance'`). Jamais pour
-  une échéance « Ne pas ouvrir », à décider ou contestée. Tests : `node --test scripts/test-paiement-carte.js`.
+  une échéance « Ne pas ouvrir », à décider ou contestée. E-mail à l'élève (`api/_paiementCarteEmail.js`, `emailEleve` faux par défaut, depuis
+  contact@) : un par échéance, sans montant, 9 h – 19 h hors dimanche et fériés, refus datés de l'allumage ou après (`emailDepuis`), et
+  seulement si l'Academy confirme que CE compte a le bouton (`/api/bridge/page-paiements`, à déployer AVANT Team ; muette = aucun e-mail).
+  Tests : `node --test scripts/test-paiement-carte.js`.
 - **Départ d'un membre : TOUT passe au destinataire (01/12/2026, demande d'Adrien après le départ de Claire)** : « Archiver &
   transférer » (Admin → Utilisateurs) appelle `api/member-transfer.js` (aperçu à blanc, puis exécution ; « 🔁 Terminer le transfert »
   sur un compte déjà archivé, rien n'est transféré deux fois). Avant, seuls les leads bougeaient : les RDV restaient sur la fiche agenda
