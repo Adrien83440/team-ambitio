@@ -80,8 +80,11 @@ function planDe(p) { const l = p.links || {}; return l.subscription || l.instalm
    c'est lui qui porte la somme. Un plan mené à son terme puis suivi d'un autre
    est un nouvel achat : le rejet reste dû. Limite : le prélèvement ne porte pas
    la date du rejet, donc une contestation tardive, postérieure au nouveau plan,
-   est masquée elle aussi. */
-function reprisParNouveauPlan(gc) {
+   est masquée elle aussi.
+   Nouveau plan créé alors que le dernier prélèvement de l'ancien était déjà parti
+   (cas réel du 23/12/2026) : les dates ne disent pas s'il le compte. Le montant,
+   si : sans ce rejet, l'ancien et le nouveau plan font déjà le total convenu. */
+function reprisParNouveauPlan(gc, paiements) {
   const arretes = {}, crees = {};
   function vivant(id, le) { if (id && le && (!crees[id] || le < crees[id])) crees[id] = le; }
   gc.subscriptions.forEach(function (s) {
@@ -96,10 +99,23 @@ function reprisParNouveauPlan(gc) {
     if (p.status === 'cancelled' && p.links && p.links.instalment_schedule) arretes[p.links.instalment_schedule] = true;
     if (STATUTS[p.status]) vivant(planDe(p), p.created_at);
   });
+  function sommeDuPlan(id) {
+    return gc.payments.reduce(function (t, p) {
+      const bon = planDe(p) === id && STATUTS[p.status] && STATUTS[p.status] !== 'non_abouti';
+      return bon ? t + (p.amount || 0) - (p.amount_refunded || 0) : t;
+    }, 0);
+  }
+  function totalConvenu(plan) {
+    const doc = paiements.find(function (x) { return x.gcSubscriptionId === plan || x.gcInstalmentScheduleId === plan; });
+    return Math.round((Number(doc && doc.totalAmount) || 0) * 100);
+  }
   return function (p) {
     const plan = planDe(p);
     return !!arretes[plan] && Object.keys(crees).some(function (id) {
-      return id !== plan && jourParis(crees[id]) >= (p.charge_date || '9999');
+      if (id === plan) return false;
+      if (jourParis(crees[id]) >= (p.charge_date || '9999')) return true;
+      const total = totalConvenu(plan);
+      return total > 0 && !!p.created_at && crees[id] > p.created_at && sommeDuPlan(plan) + sommeDuPlan(id) >= total;
     });
   };
 }
@@ -113,7 +129,7 @@ function prelevementsPourEleve(gc, factures, paiements, aujourdhui) {
   const lignes = [];
 
   const tries = gc.payments.slice().sort(function (a, b) { return String(a.charge_date || '').localeCompare(String(b.charge_date || '')); });
-  const repris = reprisParNouveauPlan(gc);
+  const repris = reprisParNouveauPlan(gc, paiements);
   sansRattrapes(tries).forEach(function (p) {
     let statut = STATUTS[p.status];
     const montant = euros((p.amount || 0) - (p.amount_refunded || 0));
@@ -202,7 +218,7 @@ async function dossierDe(emails) {
     signes.select('status', 'audience', 'leadId', 'clientEmail', 'signers', 'templateName', 'signedAt').get().then(docs),
     parLots('leads', 'email', emails, ['email', '_merged']),
     champs('payments', ['contractRequestId', 'leadId', 'leadEmail', 'gcCustomerId', 'gcPaymentId', 'paymentsHistory',
-      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'echeances', 'gcMandateId', 'lastPaymentFailure', 'leadName']),
+      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'totalAmount', 'echeances', 'gcMandateId', 'lastPaymentFailure', 'leadName']),
     champs('invoice_clients', ['email', 'gcCustomerId', 'gocardlessCustomerId', 'billingScope']),
     db.collection('_config').doc('billing').get(),
   ]);
