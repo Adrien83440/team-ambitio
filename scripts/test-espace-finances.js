@@ -211,6 +211,22 @@ test('rejet qui reste dû : ancien plan toujours en cours, ou aucun nouveau plan
   /* Plan créé AVANT l'échéance rejetée : il ne la reprend pas. */
   assert.deepEqual(rejets(gc([b, dePlan('c', 'IS2', '2026-11-28', '2027-01-04', 'pending_submission')], arrete)), ['2026-12-01']);
 });
+test('nouveau plan créé quand le dernier prélèvement de l’ancien était déjà parti : le total convenu tranche', function () {
+  const p = [{ gcSubscriptionId: 'SB1', totalAmount: 7200 }];
+  function cas(mois, statut, docs) {
+    const l = [dePlan('a', 'SB1', '2026-10-21', '2026-10-23', 'paid_out'), dePlan('b', 'SB1', '2026-11-19', '2026-11-23', 'paid_out'),
+      dePlan('c', 'SB1', '2026-12-20', '2026-12-23', statut)];
+    for (let k = 1; k <= mois; k++) l.push(dePlan('n' + k, 'IS2', '2026-12-21', '2027-0' + k + '-25', 'pending_submission'));
+    return prelevementsPourEleve(gc(l, arrete), [], docs, '2026-12-28');
+  }
+  function somme(l) { return l.reduce(function (t, x) { return t + x.montant; }, 0); }
+  ['failed', 'charged_back'].forEach(function (s) {
+    assert.equal(somme(cas(4, s, p)), 7200, 'le nouveau plan porte déjà cette mensualité');
+    assert.equal(cas(3, s, p).filter(function (x) { return x.statut === 'non_abouti'; }).length, 1, 'elle manque au total : elle reste due');
+    assert.equal(cas(4, s, []).filter(function (x) { return x.statut === 'non_abouti'; }).length, 1, 'total inconnu : rien n’est caché');
+  });
+  assert.equal(cas(4, 'submitted', p)[2].statut, 'en_cours', 'parti à la banque : toujours affiché');
+});
 test('rejet d’un plan arrêté mais réglé par virement : reste affiché payé', function () {
   const f = [{ id: 'i', gcPaymentId: 'b', status: 'paid', number: 'F1', _rejetGc: { etat: 'actif' } }];
   const l = prelevementsPourEleve(gc([dePlan('b', 'SB1', '2026-11-27', '2026-12-01', 'failed'), dePlan('c', 'IS2', '2026-12-10', '2027-01-04', 'pending_submission')], arrete), f, [], '2026-12-22');
