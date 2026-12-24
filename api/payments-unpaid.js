@@ -15,15 +15,17 @@
 // POST { action:'recouvrement', paymentId, status, note }
 //     → payments/{id}.recouvrement = { status, note, at, by, history[] }
 //       status ∈ a_transmettre | transmis | en_cours | regle | abandonne | ''
+//       abandonne = client perdu, irrecouvrable : archivé (archive: true), hors
+//       des totaux. Règle partagée : api/_recouvrement.js.
 // ============================================================================
 
 const { requireAdmin } = require('./_verifyFirebaseAuth');
 const parseBody = require('./_parseBody');
 const { db } = require('./_firebaseAdmin');
 const { tsToMs } = require('./_ai');
+const Recouvrement = require('./_recouvrement');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox' ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
-const RECOUVREMENT = ['', 'a_transmettre', 'transmis', 'en_cours', 'regle', 'abandonne'];
 
 async function gcGet(path) {
   const token = process.env.GOCARDLESS_ACCESS_TOKEN;
@@ -100,16 +102,18 @@ async function listUnpaid() {
       issues: issues,
       severity: severity,
       recouvrement: rec,
+      archive: Recouvrement.statutDe(p) === Recouvrement.PERDU,
       hasMandate: !!p.gcMandateId,
       createdAt: tsToMs(p.createdAt) || null,
     });
   });
   items.sort(function (a, b) { return b.severity - a.severity || b.dueAmount - a.dueAmount; });
+  const suivis = items.filter(function (x) { return !x.archive; });
   const kpis = {
-    dossiers: items.length,
-    critiques: items.filter(function (x) { return x.severity >= 2; }).length,
-    montantRestant: Math.round(items.reduce(function (s, x) { return s + x.dueAmount; }, 0)),
-    chezCabinet: items.filter(function (x) { return x.recouvrement && (x.recouvrement.status === 'transmis' || x.recouvrement.status === 'en_cours'); }).length,
+    dossiers: suivis.length,
+    critiques: suivis.filter(function (x) { return x.severity >= 2; }).length,
+    montantRestant: Math.round(suivis.reduce(function (s, x) { return s + x.dueAmount; }, 0)),
+    chezCabinet: suivis.filter(function (x) { return Recouvrement.CABINET.indexOf(Recouvrement.statutDe(x)) >= 0; }).length,
   };
   return { items: items, kpis: kpis };
 }
@@ -149,10 +153,8 @@ module.exports = async function (req, res) {
 
     if (body.action === 'recouvrement') {
       const st = String(body.status || '');
-      if (RECOUVREMENT.indexOf(st) < 0) { res.status(400).json({ ok: false, error: 'bad_status' }); return; }
-      const prev = p.recouvrement || {};
-      const entry = { status: st, note: String(body.note || '').slice(0, 1000), at: Date.now(), by: auth.email || auth.uid };
-      await ref.update({ recouvrement: { status: st, note: entry.note, at: entry.at, by: entry.by, history: (prev.history || []).concat([entry]).slice(-30) } });
+      if (Recouvrement.STATUTS.indexOf(st) < 0) { res.status(400).json({ ok: false, error: 'bad_status' }); return; }
+      await ref.update({ recouvrement: Recouvrement.suivant(p.recouvrement, st, body.note, auth.email || auth.uid) });
       res.status(200).json({ ok: true });
       return;
     }

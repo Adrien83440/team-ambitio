@@ -722,7 +722,7 @@ const TOOLS = [
   },
   {
     name: 'unpaid_summary',
-    description: 'Impayés (même règle que le module Impayés) : plans de paiement avec un problème — mandat ou paiement en échec, dernier prélèvement rejeté non rattrapé, échéances en retard, facturation en procédure, dossier en recouvrement. Pour chaque dossier : resteDuTTC (contrat TTC − déjà prélevé, TOUTES échéances comprises, y compris futures), resteDuHT (le même hors taxes), echeancesEnRetard et montantEnRetardTTC (échéances déjà arrivées et non prélevées, plans en plusieurs fois seulement), état du recouvrement. Totaux : resteDuTotalTTC, resteDuTotalHT, montantEnRetardTotalTTC. Champ `definitions`.',
+    description: 'Impayés (même règle que le module Impayés) : plans de paiement avec un problème — mandat ou paiement en échec, dernier prélèvement rejeté non rattrapé, échéances en retard, facturation en procédure, dossier en recouvrement. Pour chaque dossier : resteDuTTC (contrat TTC − déjà prélevé, TOUTES échéances comprises, y compris futures), resteDuHT (le même hors taxes), echeancesEnRetard et montantEnRetardTTC (échéances déjà arrivées et non prélevées, plans en plusieurs fois seulement), état du recouvrement. Totaux : resteDuTotalTTC, resteDuTotalHT, montantEnRetardTotalTTC. Les dossiers « client perdu, irrecouvrable » sont hors liste et hors totaux, comptés dans clientsPerdusHorsTotaux. Champ `definitions`.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
     run: async function () {
       const today = parisDate(Date.now());
@@ -748,7 +748,7 @@ const TOOLS = [
         return (b[0] - a[0]) * 12 + (b[1] - a[1]) - (b[2] < a[2] ? 1 : 0);
       }
       const out = [];
-      let dueTTC = 0, dueHT = 0, retardTTC = 0;
+      let dueTTC = 0, dueHT = 0, retardTTC = 0, perdus = 0;
       s.forEach(function (d) {
         const p = d.data() || {};
         if (p.status === 'draft' || p.status === 'cancelled') return;
@@ -769,6 +769,7 @@ const TOOLS = [
         }
         if (procByCustomer[p.gcCustomerId] || procByEmail[String(p.leadEmail || '').toLowerCase()]) motifs.push('facturation en procédure');
         const rec = p.recouvrement && p.recouvrement.status ? p.recouvrement.status : null;
+        if (rec === 'abandonne') { perdus++; return; }
         if (!motifs.length && !rec) return;
         const restTTC = Math.max(0, (Number(p.totalAmount) || 0) - (Number(p.paidAmount) || 0));
         const restHT = FC.revHT(p, restTTC);
@@ -781,7 +782,7 @@ const TOOLS = [
           dernierRejet: f && f.at ? parisDate(tsToMs(f.at)) : null, recouvrement: rec, closer: p.closerSlug ? eq.nomDe(p.closerSlug) : eq.nomEnClair(p.closerName) });
       });
       out.sort(function (a, b) { return b.resteDuTTC - a.resteDuTTC; });
-      const res = { dossiers: out.length, resteDuTotalTTC: arrondi(dueTTC), resteDuTotalHT: arrondi(dueHT), montantEnRetardTotalTTC: arrondi(retardTTC), liste: out.slice(0, 40) };
+      const res = { dossiers: out.length, resteDuTotalTTC: arrondi(dueTTC), resteDuTotalHT: arrondi(dueHT), montantEnRetardTotalTTC: arrondi(retardTTC), clientsPerdusHorsTotaux: perdus, liste: out.slice(0, 40) };
       if (out.length > 40) res.listeTronquee = 'liste limitée aux 40 plus gros dossiers sur ' + out.length + ' (les totaux comptent tout)';
       if (avert.length) res.avertissements = avert;
       res.definitions = definitions({ dossiers: 'dossiers_impayes', resteDuTTC: 'reste_du_ttc', resteDuHT: 'reste_du_ht', echeancesEnRetard: 'echeances_en_retard', montantEnRetardTTC: 'montant_en_retard' });

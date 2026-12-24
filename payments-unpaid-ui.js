@@ -11,7 +11,7 @@
   'use strict';
   var API = '/api/payments-unpaid';
   var data = null, loaded = false, histories = {};
-  var REC = { '': '— Pas de recouvrement —', a_transmettre: '📤 À transmettre au cabinet', transmis: '⚖️ Transmis au cabinet', en_cours: '⏳ Recouvrement en cours', regle: '✅ Réglé', abandonne: '🗂 Abandonné' };
+  var REC = { '': '— Pas de recouvrement —', a_transmettre: '📤 À transmettre au cabinet', transmis: '⚖️ Transmis au cabinet', en_cours: '⏳ Recouvrement en cours', regle: '✅ Réglé', abandonne: '🗂 Client perdu, irrecouvrable' };
   var GC = { failed: 'Rejeté', charged_back: 'Contesté (chargeback)', cancelled: 'Annulé', customer_approval_denied: 'Refusé', paid_out: 'Versé', confirmed: 'Confirmé', submitted: 'Soumis', pending_submission: 'Programmé', pending_customer_approval: 'En attente client' };
   var CAUSE = { insufficient_funds: 'Provision insuffisante', mandate_cancelled: 'Mandat annulé', bank_account_closed: 'Compte bancaire clôturé', refer_to_payer: 'Refus de la banque (contacter le client)', authorisation_disputed: 'Contestation de l\'autorisation', invalid_bank_details: 'Coordonnées bancaires invalides', direct_debit_not_enabled: 'Prélèvement non autorisé sur ce compte' };
 
@@ -77,8 +77,9 @@
       '<div class="pay-stat"><div class="pay-stat-l">Critiques</div><div class="pay-stat-v" style="color:var(--pay-red)">' + (k.critiques || 0) + '</div></div>' +
       '<div class="pay-stat"><div class="pay-stat-l">Reste dû (plans concernés)</div><div class="pay-stat-v">' + eur(k.montantRestant) + '</div></div>' +
       '<div class="pay-stat"><div class="pay-stat-l">Chez le cabinet</div><div class="pay-stat-v" style="color:var(--pay-purple)">' + (k.chezCabinet || 0) + '</div></div></div>';
-    if (!data.items.length) h += '<div style="padding:40px;text-align:center;color:var(--muted)">🎉 Aucun impayé détecté.</div>';
-    data.items.forEach(function (it) {
+    var suivis = data.items.filter(function (it) { return !it.archive; }), perdus = data.items.filter(function (it) { return it.archive; });
+    if (!suivis.length) h += '<div style="padding:40px;text-align:center;color:var(--muted)">🎉 Aucun impayé détecté.</div>';
+    function dossier(it) {
       var rec = it.recouvrement || {};
       h += '<div class="up-row' + (it.severity >= 2 ? ' crit' : '') + '" data-up="' + esc(it.id) + '"><div class="up-hd" data-upact="toggle">';
       h += '<span class="up-nm">' + esc(it.client) + '</span><span class="pay-badge ' + esc(it.status) + '">' + esc(it.status) + '</span>';
@@ -96,7 +97,13 @@
         h += '<div class="up-meta">' + rec.history.slice(-5).reverse().map(function (e) { return esc(new Date(e.at).toLocaleDateString('fr-FR') + ' · ' + (REC[e.status] || e.status || '—') + (e.note ? ' — ' + e.note : '') + ' (' + e.by + ')'); }).join('<br/>') + '</div>';
       }
       h += '</div></div>';
-    });
+    }
+    suivis.forEach(dossier);
+    if (perdus.length) {
+      h += '<details style="margin-top:18px"><summary style="cursor:pointer;font-weight:700;font-size:13px;padding:8px 0">🗂 Clients perdus, irrecouvrables · ' + perdus.length + '</summary>';
+      perdus.forEach(dossier);
+      h += '</details>';
+    }
     $('payPaneUnpaid').innerHTML = h;
   }
 
