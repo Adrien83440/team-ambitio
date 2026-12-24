@@ -32,6 +32,7 @@ const C = require('./_paiementCarte');
 const F = require('./_espaceFinances');
 const Acces = require('./_accesPaiement');
 const Core = require('../demarrage-core.js');
+const Recouvrement = require('./_recouvrement');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox' ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
 const HEURE_CONTROLE = 9;
@@ -78,7 +79,10 @@ function fermePourEcheance(L) {
 async function rouvrir(leadId, L, cfg, par) {
   const ap = L.accesPaiement;
   if (cfg.actif && cfg.fermeture) {
-    const due = (await vueDuLead(leadId, L)).lignes.some(function (l) { return l._gc && C.idDe(l._gc.id) === ap.echeance; });
+    const vu = await vueDuLead(leadId, L);
+    /* Plus payable par carte, mais toujours dû : l'espace reste fermé. */
+    if (Recouvrement.etatDe(vu.dossier.paiements)) return { ok: false, raison: 'recouvrement' };
+    const due = vu.lignes.some(function (l) { return l._gc && C.idDe(l._gc.id) === ap.echeance; });
     if (due) return { ok: false, raison: 'toujours_due' };
   }
   const r = await Acces.ouvrir({ id: leadId, data: L }, par, ap.manuelAvant === true);

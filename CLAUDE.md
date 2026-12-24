@@ -396,6 +396,11 @@ Pour relier un membre à un compte Auth, utiliser le champ `firebaseUid`.
   une échéance « Ne pas ouvrir », à décider ou contestée. E-mail à l'élève (`api/_paiementCarteEmail.js`, `emailEleve` faux par défaut, depuis
   contact@) : un par échéance, sans montant, 9 h – 19 h hors dimanche et fériés, refus datés de l'allumage ou après (`emailDepuis`), et
   seulement si l'Academy confirme que CE compte a le bouton (`/api/bridge/page-paiements`, à déployer AVANT Team ; muette = aucun e-mail).
+  **En recouvrement / client perdu (24/12/2026, demande d'Adrien)** : valent pour TOUT le client, une seule source `payments.recouvrement`
+  (`transmis` / `en_cours` = chez LBM ; `abandonne` = perdu, irrecouvrable, archivé), règle unique `api/_recouvrement.js`, posée dans le module
+  (action `recouvrement`) ou dans l'onglet Impayés de `payments.html`. Plus aucun paiement par carte ni e-mail, même sur une échéance ouverte ;
+  un espace déjà fermé pour une échéance le reste ; « perdu » sort des totaux des impayés (repli « Clients perdus »). Rien n'est annulé
+  chez GoCardless et rien n'est envoyé à LBM. Un seul paiement marqué suffit à bloquer le client.
   Tests : `node --test scripts/test-paiement-carte.js`.
 - **Départ d'un membre : TOUT passe au destinataire (01/12/2026, demande d'Adrien après le départ de Claire)** : « Archiver &
   transférer » (Admin → Utilisateurs) appelle `api/member-transfer.js` (aperçu à blanc, puis exécution ; « 🔁 Terminer le transfert »

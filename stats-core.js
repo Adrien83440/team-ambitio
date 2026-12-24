@@ -796,7 +796,7 @@
     reste_du_ht: { mot: 'Reste dû HT', texte: 'Le reste dû TTC converti hors taxes (÷ 1,2, sauf contrat déjà HT), toutes échéances comprises.' },
     montant_en_retard: { mot: 'Montant en retard TTC', texte: 'Échéances déjà arrivées et non prélevées (nombre d’échéances en retard × montant d’une échéance), TTC. Absent quand le dossier n’est pas un plan en plusieurs fois.' },
     echeances_en_retard: { mot: 'Échéances en retard', texte: 'Échéances qui auraient dû être prélevées à ce jour (une par mois depuis le début du plan) moins celles déjà prélevées.' },
-    dossiers_impayes: { mot: 'Dossiers impayés', texte: 'Plans de paiement avec un problème : mandat ou paiement en échec, prélèvement rejeté non rattrapé, échéances en retard, facturation en procédure ou dossier en recouvrement. Même règle que le module Impayés.' },
+    dossiers_impayes: { mot: 'Dossiers impayés', texte: 'Plans de paiement avec un problème : mandat ou paiement en échec, prélèvement rejeté non rattrapé, échéances en retard, facturation en procédure ou dossier en recouvrement. Les clients perdus, irrecouvrables, sont archivés et n’y sont plus. Même règle que le module Impayés.' },
     fiches_test: { mot: 'Fiches de test', texte: 'Fiches entrées pendant la période et marquées « fiche de test » (essais de l’équipe) : retirées des Leads.' },
     leads_setter_fiche: { mot: 'Leads par setter de la fiche', texte: 'Leads entrés pendant la période, rangés chez le setter de la fiche (setter verrouillé, sinon personne assignée), Self Booking compris : ce ne sont pas les Leads NB reçus de Set NB.' },
     manuels_crees: { mot: 'RDV manuels créés', texte: 'RDV créés à la main dans l’Agenda pendant la période. Jamais dans RDV pris, Sets ni LTB.' },

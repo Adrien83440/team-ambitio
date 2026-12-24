@@ -12,6 +12,8 @@
 //     email     { actif }          e-mail à l'élève, refus à venir seulement
 //     mode      { production, confirmation: 'PRODUCTION' }
 //     valider   { id, valide }     ouvrir un refus ANCIEN, un par un
+//     recouvrement { paiements, statut, note }   tout le client : 'transmis' (chez
+//        le cabinet), 'abandonne' (perdu), '' (retour à la normale)
 //     frais     { gcPaymentId, retirer }   avant paiement, avec trace
 // Règles : api/_paiementCarte.js. Aucun paiement, aucun lien n'est créé ici.
 // ============================================================================
@@ -24,6 +26,7 @@ const F = require('./_espaceFinances');
 const Q = require('./_qontoLiens');
 const Fermeture = require('./_paiementCarteFermeture');
 const Email = require('./_paiementCarteEmail');
+const Recouvrement = require('./_recouvrement');
 
 const GC_BASE = process.env.GOCARDLESS_ENVIRONMENT === 'sandbox' ? 'https://api-sandbox.gocardless.com' : 'https://api.gocardless.com';
 const REFUSES = ['failed', 'customer_approval_denied', 'charged_back'];
@@ -82,7 +85,17 @@ async function refus() {
   for (let k = 0; k < ids.length; k += 5) {
     await Promise.all(ids.slice(k, k + 5).map(async function (m) { mandats[m] = (await gcLire('/mandates/' + encodeURIComponent(m))).mandates; }));
   }
-  const paiements = (await db.collection('payments').select('gcCustomerId', 'gcMandateId', 'leadEmail', 'leadName', 'leadId').get()).docs.map(function (d) { return d.data() || {}; });
+  const lus = await Promise.all([
+    db.collection('payments').select('gcCustomerId', 'gcMandateId', 'leadEmail', 'leadName', 'leadId', 'recouvrement',
+      'gcPaymentId', 'gcSubscriptionId', 'gcInstalmentScheduleId', 'paymentsHistory').get(),
+    db.collection('invoice_clients').where('clientStatus', '==', 'procedure').get(),
+  ]);
+  const paiements = lus[0].docs.map(function (d) { return Object.assign({}, d.data() || {}, { id: d.id }); });
+  const procedures = {};
+  lus[1].docs.forEach(function (d) {
+    const x = d.data() || {};
+    [x.gcCustomerId, x.gocardlessCustomerId, String(x.email || '').trim().toLowerCase()].forEach(function (k) { if (k) procedures[k] = true; });
+  });
   const groupes = {};
   bruts.forEach(function (p) {
     const m = mandats[p.links && p.links.mandate] || {};
@@ -90,12 +103,27 @@ async function refus() {
     const de = paiements.filter(function (x) { return x.gcMandateId === m.id && x.leadEmail; });
     const pay = de[0] || paiements.find(function (x) { return client && x.gcCustomerId === client && x.leadEmail; }) || {};
     const cle = String(pay.leadEmail || '').trim().toLowerCase() || 'gc:' + client;
-    const g = groupes[cle] || (groupes[cle] = { email: cle.indexOf('gc:') === 0 ? '' : cle, nom: pay.leadName || '', leadId: pay.leadId || '', refus: [] });
+    const g = groupes[cle] || (groupes[cle] = { email: cle.indexOf('gc:') === 0 ? '' : cle, nom: pay.leadName || '', leadId: pay.leadId || '', customers: [], refus: [] });
+    if (client && g.customers.indexOf(client) < 0) g.customers.push(client);
     g.refus.push({ p: p, mandat: m.status || '' });
   });
   const cles = Object.keys(groupes), lignes = [];
   cles.forEach(function (c, n) { groupes[c].n = n; });
+  /* Tous les paiements du client, et ceux à marquer : portés par un refus, ou déjà marqués. */
+  function dossierRecouvrement(g) {
+    const siens = paiements.filter(function (x) {
+      return (g.email && String(x.leadEmail || '').trim().toLowerCase() === g.email) || (x.gcCustomerId && g.customers.indexOf(x.gcCustomerId) >= 0);
+    });
+    const vises = g.refus.map(function (r) { const x = C.paiementDe(r.p, siens); return x && x.id; });
+    siens.forEach(function (x) { if (Recouvrement.statutDe(x)) vises.push(x.id); });
+    const ids = vises.filter(function (x, n, l) { return x && l.indexOf(x) === n; });
+    return {
+      etat: Recouvrement.etatDe(siens), paiements: ids.length ? ids : siens.map(function (x) { return x.id; }),
+      procedure: !!procedures[g.email] || g.customers.some(function (c) { return procedures[c]; }),
+    };
+  }
   async function traiter(g) {
+    const rec = dossierRecouvrement(g);
     let vu = null, raison = '';
     if (!g.email) raison = 'inconnu_de_team';
     else {
@@ -113,6 +141,7 @@ async function refus() {
         id: C.idDe(p.id), gcPaymentId: p.id, nom: g.nom, leadId: g.leadId, date: p.charge_date || '', montant: Number(p.amount) / 100,
         frais: C.fraisDe(cfg, doc), fraisRetires: !!(doc && doc.fraisRetires), mandat: r.mandat,
         client: g.n, payable: !!l && !regle, regle: regle, ouverte: cfg.echeancesValidees[C.idDe(p.id)] || null, fermee: cfg.echeancesFermees[C.idDe(p.id)] || null, recente: !!cfg.depuis && (p.charge_date || '') >= cfg.depuis,
+        recouvrement: rec.etat, paiements: rec.paiements, procedure: rec.procedure,
         raison: regle || l ? '' : (p.status === 'charged_back' ? 'contestation' : (raison || 'deja_reglee_autrement')),
       });
     });
@@ -120,6 +149,10 @@ async function refus() {
   for (let k = 0; k < cles.length; k += 3) await Promise.all(cles.slice(k, k + 3).map(function (c) { return traiter(groupes[c]); }));
   lignes.sort(function (a, b) { return (b.payable - a.payable) || b.date.localeCompare(a.date); });
   return { ok: true, lignes: lignes };
+}
+
+function sansPaiementOuvert(d) {
+  if (!d.paye && (d.traitement || Number(d.verrou) > Date.now() || C.lienValide(d, Date.now()))) throw erreur('Un paiement est ouvert chez l\'élève. Réessaie quand il sera terminé ou expiré (2 h au plus).');
 }
 
 async function agir(b, auth) {
@@ -175,10 +208,7 @@ async function agir(b, auth) {
     if (b.choix === 'fermer' && b.motif === 'autre' && !note) throw erreur('Précise le motif en quelques mots.');
     if (b.choix !== 'ouvrir') {
       const docs = await Promise.all(ids.map(function (x) { return db.collection('paiements_carte').doc(x).get(); }));
-      docs.forEach(function (s) {
-        const d = s.exists ? (s.data() || {}) : {};
-        if (!d.paye && (d.traitement || Number(d.verrou) > Date.now() || C.lienValide(d, Date.now()))) throw erreur('Un paiement est ouvert chez l\'élève. Réessaie quand il sera terminé ou expiré (2 h au plus).');
-      });
+      docs.forEach(function (s) { sansPaiementOuvert(s.exists ? (s.data() || {}) : {}); });
     }
     const signe = { par: auth.email || auth.uid, le: maintenant }, ouvertes = {}, fermees = {};
     ids.forEach(function (x) {
@@ -187,6 +217,24 @@ async function agir(b, auth) {
     });
     await refConfig().set({ echeancesValidees: ouvertes, echeancesFermees: fermees }, { merge: true });
     await tracer(auth, 'decision_' + b.choix, { echeances: ids, motif: b.choix === 'fermer' ? b.motif : null, note: b.choix === 'fermer' ? note : null });
+  } else if (b.action === 'recouvrement') {
+    const ids = Array.isArray(b.paiements) ? b.paiements.filter(function (x, n, l) { return l.indexOf(x) === n; }) : [];
+    if (!ids.length || ids.length > 20 || ids.some(function (x) { return !/^[\w-]{1,128}$/.test(String(x)); })) throw erreur('Client inconnu.');
+    if (['', 'transmis', Recouvrement.PERDU].indexOf(b.statut) < 0) throw erreur('Réponse inconnue.');
+    const note = String(b.note || '').trim().slice(0, 300), refs = ids.map(function (x) { return db.collection('payments').doc(x); });
+    const docs = await Promise.all(refs.map(function (r) { return r.get(); }));
+    if (docs.some(function (s) { return !s.exists; })) throw erreur('Client inconnu.');
+    if (b.statut) {
+      const customers = docs.map(function (s) { return s.data().gcCustomerId; }).filter(function (x, n, l) { return x && l.indexOf(x) === n; });
+      const cartes = await C.lireCartes(customers);
+      Object.keys(cartes).forEach(function (k) { sansPaiementOuvert(cartes[k]); });
+    }
+    await db.runTransaction(async function (t) {
+      const lus = [];
+      for (const r of refs) lus.push(await t.get(r));
+      refs.forEach(function (r, k) { t.update(r, { recouvrement: Recouvrement.suivant((lus[k].data() || {}).recouvrement, b.statut, note, auth.email || auth.uid) }); });
+    });
+    await tracer(auth, b.statut === 'transmis' ? 'recouvrement' : (b.statut ? 'client_perdu' : 'recouvrement_leve'), { paiements: ids, note: note || null });
   } else if (b.action === 'frais') {
     const pid = String(b.gcPaymentId || '');
     if (!/^PM[0-9A-Z]{1,40}$/i.test(pid)) throw erreur('Prélèvement inconnu.');
@@ -220,7 +268,7 @@ module.exports = async function (req, res) {
     if (req.method === 'POST') {
       const b = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
       await agir(b, auth);
-      res.status(200).json(b.action === 'decider' || b.action === 'frais' ? { ok: true } : await etat());
+      res.status(200).json(['decider', 'recouvrement', 'frais'].indexOf(b.action) >= 0 ? { ok: true } : await etat());
       return;
     }
     if (req.method !== 'GET') { res.status(405).json({ ok: false, error: 'GET ou POST' }); return; }

@@ -70,7 +70,7 @@
   </header>
   <div id="pcEtat"></div>
   <div class="pc-card"><h2>Prélèvements refusés</h2>
-    <p>Pour chaque client, ou échéance par échéance, dis si l'élève peut la régler par carte. Tes réponses sont gardées et modifiables. Sans réponse, un refus d'avant l'ouverture reste caché. La lecture prend jusqu'à une minute.</p>
+    <p>Pour chaque client, ou échéance par échéance, dis si l'élève peut la régler par carte. « En recouvrement » et « Client perdu » valent pour tout le client et coupent le paiement par carte. Tes réponses sont gardées et modifiables. Sans réponse, un refus d'avant l'ouverture reste caché. La lecture prend jusqu'à une minute.</p>
     <button class="pc-act" type="button" data-action="refus">Lire les refus</button>
     <div id="pcRefus"></div></div>
   <div class="pc-card"><h2>Suivi</h2><div class="pc-scroll" id="pcSuivi"></div></div>
@@ -83,11 +83,16 @@
 (function () {
 'use strict';
 
-var S = { etat: null, refus: null, occupe: false, filtre: 'attente', form: '', apercu: false };
+var S = { etat: null, refus: null, occupe: false, filtre: 'attente', form: '', type: '', apercu: false };
 var MOTIFS = {
   regle_autrement: 'Déjà réglé autrement', arrangement: 'Arrangement en cours', litige: 'Litige ou recouvrement', pas_du: 'N\'est pas dû', autre: 'Autre'
 };
-var FILTRES = { attente: 'À décider', ouvert: 'Ouverts', ferme: 'Non ouverts', part: 'Traités à part', tous: 'Tous' };
+/* Pour tout un client : le champ de l'onglet Impayés (api/_recouvrement.js). */
+var DOSSIER = {
+  transmis: { bouton: 'En recouvrement', titre: 'Envoyé à LBM : l\'élève ne pourra plus payer par carte.', aide: 'Référence ou date d\'envoi (facultatif)', fait: 'en recouvrement.' },
+  abandonne: { bouton: 'Client perdu', titre: 'Irrecouvrable : le client est archivé, rien n\'est effacé.', aide: 'Note pour toi (facultatif)', fait: 'archivé, client perdu.' }
+};
+var FILTRES = { attente: 'À décider', ouvert: 'Ouverts', ferme: 'Non ouverts', recouvrement: 'En recouvrement', perdu: 'Clients perdus', part: 'Traités à part', tous: 'Tous' };
 var RETOURS = {
   ok: 'Qonto est relié.', refuse: 'Autorisation refusée chez Qonto.', lien_expire: 'La demande a expiré. Recommence.',
   mauvais_titulaire: 'Ce compte Qonto n\'est pas celui d\'AMBITIO CORP : rien n\'a été relié.', mauvais_compte: 'Les paiements n\'arriveraient pas sur le bon compte : rien n\'a été relié.', erreur: 'Qonto n\'a pas pu être relié.'
@@ -201,7 +206,9 @@ function peindreSuivi() {
 
 /* La réponse en vigueur pour une échéance. Une fermeture l'emporte sur tout. */
 function decision(x) {
-  if (x.regle || !x.payable) return 'part';
+  if (x.regle) return 'part';
+  if (x.recouvrement) return x.recouvrement.etat;
+  if (!x.payable) return 'part';
   if (x.fermee) return 'ferme';
   return x.ouverte || x.recente ? 'ouvert' : 'attente';
 }
@@ -221,14 +228,19 @@ function reponses(cible, etats, tout) {
 }
 function formulaire(cible) {
   if (S.form !== cible) return '';
+  if (DOSSIER[S.type]) {
+    return '<div class="pc-form"><label for="pcNote">' + DOSSIER[S.type].titre + '</label><input class="pc-in" id="pcNote" type="text" maxlength="300" placeholder="' + DOSSIER[S.type].aide + '">'
+      + bouton('dossier-ok', 'Confirmer', ' data-c="' + cible + '" data-s="' + S.type + '"', true) + bouton('fermer-non', 'Annuler') + '</div>';
+  }
   return '<div class="pc-form"><label for="pcMotif">Pourquoi ne pas ouvrir ?</label><select class="pc-in" id="pcMotif"><option value="">Choisir un motif</option>'
-    + Object.keys(MOTIFS).map(function (k) { return '<option value="' + k + '">' + esc(MOTIFS[k]) + '</option>'; }).join('')
+    + Object.keys(MOTIFS).map(function (k) { return '<option value="' + k + '">' + esc(k === 'litige' ? 'Litige' : MOTIFS[k]) + '</option>'; }).join('')
     + '</select><input class="pc-in" id="pcNote" type="text" maxlength="300" aria-label="Note" placeholder="Note pour toi (facultatif)">'
     + bouton('fermer-ok', 'Enregistrer', ' data-c="' + cible + '"', true) + bouton('fermer-non', 'Annuler') + '</div>';
 }
 function ligneRefus(x, n) {
   var e = decision(x), txt, act = '';
   if (x.regle) txt = '<span class="pc-etat oui">Réglé par carte</span>';
+  else if (x.recouvrement) txt = '<span class="pc-etat">' + (e === 'perdu' ? 'Client perdu' : 'En recouvrement') + '</span><small>Plus de paiement par carte</small>';
   else if (e === 'part') txt = '<small>' + esc(RAISONS[x.raison] || x.raison) + '</small>';
   else {
     if (e === 'ouvert') txt = '<span class="pc-etat oui">Ouvert</span><small>' + (x.ouverte ? 'Ta réponse' + leJour(x.ouverte) : 'D\'office : refusé depuis l\'ouverture') + '</small>';
@@ -239,8 +251,21 @@ function ligneRefus(x, n) {
       + (e === 'ferme' ? '' : bouton('frais', x.fraisRetires ? 'Remettre les frais' : 'Retirer les frais', ' data-n="' + n + '"'));
   }
   return '<div class="pc-lig"><div>' + jour(x.date) + '</div><div><b>' + euro(x.montant) + '</b>'
-    + (e === 'part' || e === 'ferme' ? '' : '<small>' + (x.frais ? '+ ' + euro(x.frais) + ' de frais = ' + euro(x.montant + x.frais) : 'Sans frais') + '</small>')
+    + (e === 'part' || e === 'ferme' || x.recouvrement ? '' : '<small>' + (x.frais ? '+ ' + euro(x.frais) + ' de frais = ' + euro(x.montant + x.frais) : 'Sans frais') + '</small>')
     + '</div><div>' + txt + '</div><div class="pc-btns">' + act + '</div></div>' + formulaire('l' + n);
+}
+/* Recouvrement et client perdu : toujours pour tout le client. */
+function boutonsDossier(x, c) {
+  var h = '', e = x.recouvrement ? x.recouvrement.etat : '';
+  if (!x.paiements.length) return '';
+  if (e !== 'recouvrement') h += bouton('dossier', DOSSIER.transmis.bouton, ' data-c="c' + c + '" data-s="transmis"');
+  if (e !== 'perdu') h += bouton('dossier', DOSSIER.abandonne.bouton, ' data-c="c' + c + '" data-s="abandonne"');
+  return h + (e ? bouton('dossier-ok', e === 'perdu' ? 'Réactiver le client' : 'Sortir du recouvrement', ' data-c="c' + c + '" data-s=""') : '');
+}
+function etatDossier(x) {
+  var r = x.recouvrement;
+  if (!r) return x.procedure ? '<small class="pc-alerte">Noté « en procédure » dans la facturation</small>' : '';
+  return '<small>' + (r.etat === 'perdu' ? 'Client perdu, irrecouvrable, noté' : 'En recouvrement chez LBM, noté') + leJour(r) + (r.note ? ' · ' + esc(r.note) : '') + '</small>';
 }
 function peindreRefus() {
   var l = S.refus, h = '', clients = [], par = {};
@@ -259,12 +284,12 @@ function peindreRefus() {
   if (!clients.length) h += '<p style="margin-top:12px">' + (S.filtre === 'attente' ? 'Tu as répondu à tout.' : 'Aucune échéance ici.') + '</p>';
   clients.forEach(function (c) {
     var ns = par[c], lignes = ns.map(function (n) { return l[n]; });
-    var dec = lignes.filter(function (x) { return decision(x) !== 'part'; });
+    var dec = lignes.filter(function (x) { return x.payable && !x.regle && !x.recouvrement; });
     var vises = dec.filter(function (x) { return decision(x) === groupe(); });
     var coupe = dec.some(function (x) { return x.mandat !== 'active'; });
     h += '<div class="pc-client"><div class="pc-tete"><div><b>' + nom(lignes[0]) + '</b><small>' + nb(lignes.length) + ', ' + euro(somme(lignes)) + ' hors frais'
-      + (coupe ? ' · <span class="pc-alerte">Autorisation de prélèvement plus active</span>' : '') + '</small></div>'
-      + (vises.length > 1 ? '<div class="pc-btns">' + reponses('c' + c, vises.map(decision), true) + '</div>' : '') + '</div>'
+      + (coupe ? ' · <span class="pc-alerte">Autorisation de prélèvement plus active</span>' : '') + '</small>' + etatDossier(lignes[0]) + '</div>'
+      + '<div class="pc-btns">' + (vises.length > 1 ? reponses('c' + c, vises.map(decision), true) : '') + (lignes.every(function (x) { return x.regle; }) ? '' : boutonsDossier(lignes[0], c)) + '</div></div>'
       + formulaire('c' + c) + ns.map(function (n) { return ligneRefus(l[n], n); }).join('') + '</div>';
   });
   $('pcRefus').innerHTML = h;
@@ -292,6 +317,16 @@ function decider(cible, choix, motif, note) {
   });
 }
 
+function classer(cible, statut, note) {
+  var c = Number(cible.slice(1)), l = S.refus.filter(function (x) { return x.client === c; });
+  faire('/api/paiement-carte-admin', { action: 'recouvrement', paiements: l[0].paiements, statut: statut, note: note }, function () {
+    var r = statut ? { etat: statut === 'abandonne' ? 'perdu' : 'recouvrement', note: note, le: Date.now() } : null;
+    l.forEach(function (x) { x.recouvrement = r; });
+    S.form = ''; peindreRefus();
+    toast((l[0].nom ? l[0].nom + ' : ' : '') + (statut ? DOSSIER[statut].fait : 'retour à tes réponses d\'avant.'));
+  });
+}
+
 document.addEventListener('click', function (ev) {
   var b = ev.target && ev.target.closest ? ev.target.closest('.pc-act') : null;
   if (!b) return;
@@ -308,7 +343,9 @@ document.addEventListener('click', function (ev) {
   else if (a === 'refus') { $('pcRefus').innerHTML = '<p style="margin-top:10px">Lecture en cours…</p>'; faire(API + '?action=refus', null, function (j) { S.refus = j.lignes; S.form = ''; peindreRefus(); }); }
   else if (a === 'filtre') { S.filtre = b.getAttribute('data-f'); S.form = ''; peindreRefus(); }
   else if (a === 'ouvrir' || a === 'attente') decider(b.getAttribute('data-c'), a);
-  else if (a === 'fermer') { S.form = b.getAttribute('data-c'); peindreRefus(); $('pcMotif').focus(); }
+  else if (a === 'dossier') { S.form = b.getAttribute('data-c'); S.type = b.getAttribute('data-s'); peindreRefus(); $('pcNote').focus(); }
+  else if (a === 'dossier-ok') classer(b.getAttribute('data-c'), b.getAttribute('data-s'), b.getAttribute('data-s') ? $('pcNote').value.trim() : '');
+  else if (a === 'fermer') { S.form = b.getAttribute('data-c'); S.type = 'fermer'; peindreRefus(); $('pcMotif').focus(); }
   else if (a === 'fermer-non') { S.form = ''; peindreRefus(); }
   else if (a === 'fermer-ok') {
     if (!$('pcMotif').value) { toast('Choisis un motif.'); return; }

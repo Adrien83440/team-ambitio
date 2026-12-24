@@ -218,7 +218,7 @@ async function dossierDe(emails) {
     signes.select('status', 'audience', 'leadId', 'clientEmail', 'signers', 'templateName', 'signedAt').get().then(docs),
     parLots('leads', 'email', emails, ['email', '_merged']),
     champs('payments', ['contractRequestId', 'leadId', 'leadEmail', 'gcCustomerId', 'gcPaymentId', 'paymentsHistory',
-      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'totalAmount', 'echeances', 'gcMandateId', 'lastPaymentFailure', 'leadName']),
+      'gcSubscriptionId', 'gcInstalmentScheduleId', 'installmentsCount', 'totalAmount', 'echeances', 'gcMandateId', 'lastPaymentFailure', 'leadName', 'recouvrement']),
     champs('invoice_clients', ['email', 'gcCustomerId', 'gocardlessCustomerId', 'billingScope']),
     db.collection('_config').doc('billing').get(),
   ]);

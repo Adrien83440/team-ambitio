@@ -447,6 +447,46 @@ test('admin : ne pas ouvrir l\'emporte sur tout, et se reprend', async function 
   await post({ action: 'decider', ids: [ID], choix: 'ouvrir' }); assert.equal((await vue())[1].carte.etat, 'a_payer');
   await post({ action: 'decider', ids: [ID], choix: 'attente' }); assert.equal((await vue())[1].carte, undefined);
 });
+test('admin : en recouvrement ou client perdu, plus rien à payer par carte', async function () {
+  const f = require('../api/paiement-carte-admin.js'), post = function (b) { return route(f, { method: 'POST', body: b }); };
+  const ligne = async function () { return (await route(f, { method: 'GET', query: { action: 'refus' } })).corps.lignes.find(function (x) { return x.id === ID; }); };
+  depart(); GC.payments[2] = pm('PM3', -1, 'failed');
+  BASE.payments.autre = { leadEmail: 'autre@exemple.com', gcCustomerId: 'CU9' };
+  BASE.invoice_clients.f1.clientStatus = 'procedure';
+  await post({ action: 'decider', ids: [ID], choix: 'ouvrir' });
+  let l = await ligne(); assert.deepEqual([l.recouvrement, l.paiements, l.procedure], [null, ['p1'], true]);
+  assert.equal((await post({ action: 'recouvrement', paiements: [], statut: 'transmis' })).code, 400);
+  assert.equal((await post({ action: 'recouvrement', paiements: ['inconnu'], statut: 'transmis' })).code, 400);
+  assert.equal((await post({ action: 'recouvrement', paiements: ['p1'], statut: 'regle' })).code, 400);
+  for (const cas of [['transmis', 'recouvrement', 'recouvrement'], ['abandonne', 'perdu', 'client_perdu']]) {
+    assert.equal((await post({ action: 'recouvrement', paiements: ['p1'], statut: cas[0], note: 'dossier 12' })).code, 200);
+    assert.ok((await vue()).every(function (x) { return !x.carte; }), 'toutes les échéances, même ouvertes');
+    assert.equal((await A.ouvrir(EMAILS, ID)).code, 'indisponible');
+    l = await ligne(); assert.equal(l.recouvrement.etat, cas[1]); assert.equal(l.recouvrement.note, 'dossier 12');
+    assert.ok(Object.values(BASE.audit_log).some(function (x) { return x.action === cas[2]; }));
+  }
+  assert.equal(BASE.payments.p1.recouvrement.history.length, 2); assert.equal(BASE.payments.autre.recouvrement, undefined);
+  await post({ action: 'recouvrement', paiements: ['p1'], statut: '' });
+  assert.equal((await ligne()).recouvrement, null); assert.equal((await vue())[1].carte.etat, 'a_payer', 'la réponse d\'avant revient');
+  assert.equal(BASE.payments.p1.recouvrement.history.length, 3);
+  /* Marqué depuis l'onglet Impayés : même effet ; « à transmettre » ne bloque pas. */
+  BASE.payments.p1.recouvrement = { status: 'en_cours' }; assert.equal((await vue())[1].carte, undefined);
+  BASE.payments.p1.recouvrement = { status: 'a_transmettre' }; assert.equal((await vue())[1].carte.etat, 'a_payer');
+  await A.ouvrir(EMAILS, ID);
+  assert.equal((await post({ action: 'recouvrement', paiements: ['p1'], statut: 'transmis' })).code, 400, 'paiement ouvert chez l\'élève');
+  assert.equal(BASE.payments.p1.recouvrement.status, 'a_transmettre');
+  role = 'coach'; assert.equal((await post({ action: 'recouvrement', paiements: ['p1'], statut: 'transmis' })).code, 403);
+});
+test('onglet Impayés : client perdu archivé, hors des totaux', async function () {
+  depart(); const f = require('../api/payments-unpaid.js');
+  Object.assign(BASE.payments.p1, { status: 'mandate_failed', totalAmount: 3600, paidAmount: 1200 });
+  const lire2 = async function () { return (await route(f, { method: 'GET' })).corps; };
+  let r = await lire2(); assert.deepEqual([r.kpis.dossiers, r.kpis.montantRestant, r.items[0].archive], [1, 2400, false]);
+  BASE.payments.p1.recouvrement = { status: 'transmis' }; assert.equal((await lire2()).kpis.chezCabinet, 1);
+  BASE.payments.p1.recouvrement = { status: 'abandonne' }; r = await lire2();
+  assert.deepEqual([r.kpis.dossiers, r.kpis.montantRestant, r.items.length, r.items[0].archive], [0, 0, 1, true]);
+});
+
 /* ── Espace fermé après 7 jours ── */
 const P = require('../api/_paiementCarteFermeture');
 const vrai = require.cache[require.resolve('../api/_accesPaiement.js')].exports;
@@ -504,6 +544,15 @@ test('fermé puis réglé autrement, ou règle éteinte : rouvert', async functi
   BASE._config.paiement_carte.echeancesFermees = { [ID]: { motif: 'arrangement' } }; await jours(9, 9); assert.equal(acces().statut, 'ouvert');
   delai(); await jours(0, 8); BASE._config.paiement_carte.fermeture = false; await jours(8, 8); assert.equal(acces().statut, 'ouvert');
   BASE._config.paiement_carte.fermeture = true; await jours(9, 9); assert.equal(acces().statut, 'ouvert', '7 nouveaux jours');
+});
+test('en recouvrement ou perdu : l\'espace fermé reste fermé, un espace ouvert ne se ferme pas seul', async function () {
+  for (const st of ['transmis', 'abandonne']) {
+    delai(); await jours(0, 8); BASE.payments.p1.recouvrement = { status: st };
+    await jours(9, 12); assert.equal(acces().statut, 'verrouille', st);
+    BASE.payments.p1.recouvrement = { status: 'regle' }; GC.payments[1].status = 'paid_out';
+    await jours(13, 13); assert.equal(acces().statut, 'ouvert', st);
+    delai(); BASE.payments.p1.recouvrement = { status: st }; await jours(0, 9); assert.equal(acces().statut, 'ouvert', st);
+  }
 });
 test('rouvert par un admin : sa décision tient ; ancien accès forcé : la règle s\'applique', async function () {
   delai(); await jours(0, 8);
@@ -579,6 +628,7 @@ test('e-mail : rien dans tous ces cas', async function () {
     'ancien refus ouvert par un admin': function () { K().emailDepuis = AUJ; K().depuis = AUJ; K().echeancesValidees = { [ID]: { par: 'x' } }; },
     'ne pas ouvrir': function () { K().echeancesFermees = { [ID]: { motif: 'pas_du' } }; }, 'à décider': function () { K().depuis = AUJ; },
     'mode test, autre élève': function () { K().modeTest = true; }, 'client de l\'EI': function () { BASE.invoice_clients.f1.billingScope = 'ei'; },
+    'en recouvrement': function () { BASE.payments.p1.recouvrement = { status: 'transmis' }; }, 'perdu': function () { BASE.payments.p1.recouvrement = { status: 'abandonne' }; },
     'contesté': function () { GC.payments[1].status = 'charged_back'; }, 'nouvel essai programmé': function () { GC.payments[1].status = 'pending_submission'; },
     'pas de bouton dans son espace': function () { espace = function () { return { page: '', adresses: [] }; }; },
     'finances partagées avec un autre compte': function () { BASE.payments.p1.leadEmail = 'autre@exemple.com'; const e = espace; espace = function (b) { return (b.autres || []).length ? { page: '', adresses: [] } : e(b); }; },

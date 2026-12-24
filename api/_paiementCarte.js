@@ -17,6 +17,8 @@
 //   n'est pas réglée en 7 jours (api/_paiementCarteFermeture.js),
 //   emailEleve (faux), emailDepuis : prévenir l'élève par e-mail d'un prélèvement
 //   refusé, daté de ce jour ou après (api/_paiementCarteEmail.js).
+// Un client en recouvrement ou perdu ne paie plus rien par carte, quelles que
+// soient les réponses ci-dessus (api/_recouvrement.js).
 // Données : paiements_carte/{id}, Admin SDK seul, aucune règle navigateur.
 //   id = empreinte du prélèvement GoCardless : c'est le SEUL identifiant que
 //   l'Academy reçoit.
@@ -27,6 +29,7 @@
 
 const crypto = require('crypto');
 const { db } = require('./_firebaseAdmin');
+const Recouvrement = require('./_recouvrement');
 
 const DEFAUTS = { actif: false, modeTest: true, frais: 40, testEmails: [], depuis: null, echeancesValidees: {}, echeancesFermees: {}, fermeture: false, emailEleve: false, emailDepuis: null };
 const JOURS_FERMETURE = 7;
@@ -110,7 +113,7 @@ function lienValide(doc, maintenant) {
   return !!(doc && doc.etat === 'lien_ouvert' && doc.lien && doc.lien.url && Number(doc.lien.expireLe) > maintenant);
 }
 
-/* PURE. o : { cfg, doc, paiement, facture, emails }. `refus` = le prélèvement
+/* PURE. o : { cfg, doc, paiement, facture, emails, recouvrement }. `refus` = le prélèvement
    est refusé, ou l'a été et une nouvelle présentation est programmée. */
 function eligibilite(p, o) {
   const cfg = o.cfg, doc = o.doc, f = o.facture;
@@ -131,6 +134,7 @@ function eligibilite(p, o) {
   if (!o.sansReglage) {
     if (!cfg.actif) return non('eteint');
     if (cfg.modeTest && !(o.emails || []).some(function (e) { return cfg.testEmails.indexOf(e) >= 0; })) return non('mode_test');
+    if (o.recouvrement) return non(o.recouvrement.etat);
     if (cfg.echeancesFermees[idDe(p.id)]) return non('fermee');
     if (!ouverte(cfg, p)) return non('a_valider');
   }
@@ -146,12 +150,13 @@ function eligibilite(p, o) {
 function adapter(gc, o) {
   const parGc = {};
   o.factures.forEach(function (i) { if (i.gcPaymentId && i._archived !== true) parGc[i.gcPaymentId] = i; });
+  const recouvrement = Recouvrement.etatDe(o.paiements);
   const payments = gc.payments.map(function (p) {
     const doc = o.cartes[p.id] || null;
     if (doc && doc.paye) {
       return Object.assign({}, p, { status: 'confirmed', amount_refunded: 0, _moyen: { moyen: 'carte', regleeLe: doc.paye.jour || '' } });
     }
-    const e = eligibilite(p, { cfg: o.cfg, doc: doc, paiement: paiementDe(p, o.paiements), facture: parGc[p.id], emails: o.emails, sansReglage: o.sansReglage });
+    const e = eligibilite(p, { cfg: o.cfg, doc: doc, paiement: paiementDe(p, o.paiements), facture: parGc[p.id], emails: o.emails, sansReglage: o.sansReglage, recouvrement: recouvrement });
     if (!e.ok) {
       return p.status === 'cancelled' && doc && doc.essaiAnnule ? Object.assign({}, p, { status: 'failed' }) : p;
     }
