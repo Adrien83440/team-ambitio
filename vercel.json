@@ -201,6 +201,9 @@
     "api/relance-lien.js": {
       "includeFiles": "pipeline-etapes.js"
     },
+    "api/voeux-sms.js": {
+      "maxDuration": 60
+    },
     "api/nrp-sms.js": {
       "maxDuration": 120,
       "includeFiles": "pipeline-etapes.js"
